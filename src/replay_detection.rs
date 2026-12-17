@@ -11,47 +11,6 @@
 
 use soroban_sdk::{contracttype, Address, Bytes, Env};
 use crate::deterministic_hash::make_storage_key;
-//! Request deduplication for repeated operations (#681).
-//!
-//! Repeated submissions of the same logical request (e.g. a deposit initiation
-//! retried by a client after a network hiccup) can produce duplicate work and
-//! redundant side-effects. This module provides a lightweight deduplication
-//! layer that collapses identical requests into a single execution path by
-//! tracking a deduplicated key → cached result mapping.
-//!
-//! # Design
-//!
-//! * **Key-based deduplication.** A [`DeduplicationKey`] uniquely identifies a
-//!   logical operation. Keys are intentionally caller-constructed so the
-//!   deduplication policy is decoupled from transport concerns.
-//! * **Result caching.** The first execution of a key stores either the
-//!   success value or the error kind. Subsequent calls with the same key
-//!   receive the cached outcome without re-running the operation.
-//! * **TTL / expiry.** Each entry carries an expiry timestamp so stale
-//!   results are not served indefinitely. [`DeduplicationStore::purge_expired`]
-//!   cleans up entries older than their TTL.
-//! * **No `std` dependency.** Uses `alloc::collections::BTreeMap` so the
-//!   module can be compiled for `no_std` targets if needed.
-//!
-//! # Example
-//!
-//! ```rust
-//! use anchorkit::request_deduplication::{DeduplicationStore, DeduplicationKey, DeduplicationResult};
-//!
-//! let mut store = DeduplicationStore::new(300); // 5-minute TTL
-//! let key = DeduplicationKey::new("deposit", "txn-001");
-//!
-//! // First call — not deduplicated, run the operation.
-//! assert!(!store.is_duplicate(&key, 1_000));
-//! store.record_success(&key, "pending_external", 1_000);
-//!
-//! // Second call — deduplicated, returns cached outcome.
-//! assert!(store.is_duplicate(&key, 1_001));
-//! assert_eq!(
-//!     store.cached_result(&key, 1_001),
-//!     Some(DeduplicationResult::Success("pending_external".into())),
-//! );
-//! 
 /// Structured log entry for a replay detection event.
 #[derive(Clone, Debug)]
 pub struct ReplayDetectionEvent {
@@ -635,46 +594,3 @@ mod tests {
         assert!(!is_default_timestamp_valid(1_000_000 + 61, 1_000_000));
     }
 }
-//! Request provenance and lineage tracking (#682).
-//!
-//! Debugging a multi-step anchor workflow is difficult when requests carry no
-//! record of where they came from or what triggered them. This module
-//! introduces a [`ProvenanceRecord`] that every request can carry, capturing
-//! its origin, immediate parent, and the chain of ancestors that led to it.
-//!
-//! # Design
-//!
-//! * **Lineage chain.** A [`ProvenanceRecord`] holds a `parent_id` (the
-//!   request that directly spawned this one) and an `ancestors` list (the
-//!   full chain back to the root). This lets operators reconstruct the entire
-//!   call tree from any node.
-//! * **Origin metadata.** Records carry the originating service name, an
-//!   optional operation label, and a creation timestamp so the time between
-//!   hops is visible.
-//! * **Immutable once built.** Records are created at request entry and
-//!   threaded through the call chain read-only. Child records are derived via
-//!   [`ProvenanceRecord::child`], which copies the lineage chain and appends
-//!   the current record's ID.
-//! * **No `std` dependency.** Works in `no_std + alloc`.
-//!
-//! # Example
-//!
-//! ```rust
-//! use anchorkit::request_provenance::ProvenanceRecord;
-//!
-//! // Root request created by the gateway.
-//! let root = ProvenanceRecord::root("gateway", "deposit-initiate", 1000).unwrap();
-//! assert!(root.parent_id().is_none());
-//! assert_eq!(root.depth(), 0);
-//!
-//! // Downstream service derives a child.
-//! let child = root.child("anchor-service", "sep6-deposit", 1001).unwrap();
-//! assert_eq!(child.parent_id(), Some(root.request_id()));
-//! assert_eq!(child.depth(), 1);
-//!
-//! // Grandchild keeps the full lineage.
-//! let grandchild = child.child("webhook-dispatcher", "notify", 1002).unwrap();
-//! assert_eq!(grandchild.depth(), 2);
-//! assert_eq!(grandchild.ancestors()[0], root.request_id());
-//! assert_eq!(grandchild.ancestors()[1], child.request_id());
-//! ``

@@ -7,7 +7,7 @@ For the issue triage and prioritization process, see [TRIAGE.md](TRIAGE.md).
 ## How to use this roadmap
 
 - Each milestone groups related issues and features into a coherent release target.
-- Issues are linked to milestones via [GitHub Milestones](../../milestones).
+- Issues are linked to milestones via GitHub Milestones on the repository's issue tracker.
 - To propose a new item, open an issue and a maintainer will triage and assign it to a milestone during the next review cycle.
 - Status key: `[ ]` planned · `[~]` in progress · `[x]` done
 

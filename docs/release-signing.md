@@ -298,7 +298,8 @@ pushed by a maintainer.
 
 If you need signing access or suspect a key compromise, contact the
 maintainers privately (do not open a public issue). See
-[SECURITY.md](../SECURITY.md) for contact information.
+[Responsible Disclosure](governance-and-security.md#responsible-disclosure)
+for contact information.
 
 ---
 

@@ -59,7 +59,7 @@ impl Default for JitterPolicy {
 /// assert_eq!(config.max_attempts, 3);
 ///
 /// // Custom configuration for a high-latency anchor.
-/// let config = RetryConfig::new(5, 200, 10_000, 3);
+/// let config = RetryConfig::new(5, 200, 10_000, 3).unwrap();
 /// assert_eq!(config.max_attempts, 5);
 /// ```
 #[derive(Clone, Debug)]
@@ -283,12 +283,16 @@ impl RetryConfig {
         match self.strategy {
             BackoffStrategy::Exponential => {
                 let exp = (self.backoff_multiplier as u64).saturating_pow(attempt);
-                self.base_delay_ms.saturating_mul(exp).min(self.max_delay_ms)
-            }
+                self.base_delay_ms
+                    .saturating_mul(exp)
+                    .min(self.max_delay_ms)
+            },
             BackoffStrategy::Linear => {
                 let factor = (attempt as u64).saturating_add(1);
-                self.base_delay_ms.saturating_mul(factor).min(self.max_delay_ms)
-            }
+                self.base_delay_ms
+                    .saturating_mul(factor)
+                    .min(self.max_delay_ms)
+            },
             BackoffStrategy::Constant => self.base_delay_ms.min(self.max_delay_ms),
             BackoffStrategy::NoRetry => 0,
         }
@@ -304,9 +308,13 @@ impl RetryConfig {
         match self.jitter_policy {
             JitterPolicy::Full => {
                 let jitter_bound = self.base_delay_ms / 2 + 1;
-                let jitter = if jitter_bound == 0 { 0 } else { jitter_source.next_seed() % jitter_bound };
+                let jitter = if jitter_bound == 0 {
+                    0
+                } else {
+                    jitter_source.next_seed() % jitter_bound
+                };
                 base.saturating_add(jitter).min(self.max_delay_ms)
-            }
+            },
             JitterPolicy::Equal => {
                 let half = base / 2;
                 let jitter_bound = if half == 0 { 1 } else { half };
@@ -315,9 +323,9 @@ impl RetryConfig {
                 if sign == 0 {
                     base.saturating_add(offset).min(self.max_delay_ms)
                 } else {
-                    base.saturating_sub(offset).max(self.base_delay_ms.min(base))
+                    base.saturating_sub(offset).max(self.base_delay_ms / 2)
                 }
-            }
+            },
             JitterPolicy::None => base.min(self.max_delay_ms),
         }
     }
@@ -351,7 +359,11 @@ pub struct LedgerJitterSource {
 
 impl LedgerJitterSource {
     pub fn new(sequence: u32, timestamp: u64) -> Self {
-        LedgerJitterSource { sequence, timestamp, counter: 0 }
+        LedgerJitterSource {
+            sequence,
+            timestamp,
+            counter: 0,
+        }
     }
 }
 
@@ -410,6 +422,7 @@ pub fn is_retryable(code: crate::errors::ErrorCode) -> bool {
         ErrorCode::AttestationNotFound
         | ErrorCode::StaleQuote
         | ErrorCode::NoQuotesAvailable
+        | ErrorCode::ServicesNotConfigured
         | ErrorCode::CacheExpired
         | ErrorCode::CacheNotFound => true,
         _ => false,
@@ -492,13 +505,16 @@ where
         match f(attempt) {
             Ok(val) => return Ok(val),
             Err(e) => {
+                if config.strategy == BackoffStrategy::NoRetry {
+                    return Err(e);
+                }
                 if !retryable(&e) || attempt + 1 >= config.max_attempts {
                     return Err(e);
                 }
                 let delay = config.delay_for_attempt(attempt, jitter_source);
                 sleep_fn(delay);
                 last_err = Some(e);
-            }
+            },
         }
     }
 
@@ -799,10 +815,7 @@ mod retry_tests {
                 let mut js = MockJitterSource::new(vec![seed]);
                 let delay = config.delay_for_attempt(attempt, &mut js);
                 assert!(delay >= config.base_delay_ms, "delay {delay} < base");
-                assert!(
-                    delay <= config.max_delay_ms,
-                    "delay {delay} > max_delay_ms"
-                );
+                assert!(delay <= config.max_delay_ms, "delay {delay} > max_delay_ms");
             }
         }
     }
@@ -851,7 +864,7 @@ mod retry_tests {
         );
 
         assert_eq!(recorded.len(), 3);
-        assert_eq!(recorded[0], 100 + 3);  // attempt 0: 100*2^0 + 3
+        assert_eq!(recorded[0], 100 + 3); // attempt 0: 100*2^0 + 3
         assert_eq!(recorded[1], 200 + 20); // attempt 1: 100*2^1 + 20
         assert_eq!(recorded[2], 400 + 37); // attempt 2: 100*2^2 + 37
     }
@@ -878,7 +891,11 @@ mod retry_tests {
         // Build a source whose counter is already at u64::MAX
         let seq: u32 = 1;
         let ts: u64 = 0;
-        let mut js = LedgerJitterSource { sequence: seq, timestamp: ts, counter: u64::MAX };
+        let mut js = LedgerJitterSource {
+            sequence: seq,
+            timestamp: ts,
+            counter: u64::MAX,
+        };
         let seed = js.next_seed();
         assert_eq!(seed, (seq as u64) ^ ts ^ u64::MAX);
         // Next call after wrapping — counter should have wrapped to 0
@@ -919,7 +936,10 @@ mod retry_tests {
     #[test]
     fn test_explicit_zero_base_delay_reaches_sleep_fn() {
         let config = RetryConfig::new(3, 0, 1_000, 2).unwrap();
-        assert_eq!(config.base_delay_ms, 0, "explicit zero must be stored as-is");
+        assert_eq!(
+            config.base_delay_ms, 0,
+            "explicit zero must be stored as-is"
+        );
 
         let mut recorded: Vec<u64> = Vec::new();
         let mut js = MockJitterSource::new(vec![0]);
@@ -932,7 +952,10 @@ mod retry_tests {
         );
 
         assert_eq!(recorded.len(), 2);
-        assert!(recorded.iter().all(|&ms| ms == 0), "recorded delays: {recorded:?}");
+        assert!(
+            recorded.iter().all(|&ms| ms == 0),
+            "recorded delays: {recorded:?}"
+        );
 
         // The default configuration (no explicit zero given) must remain
         // unaffected by the change above.
@@ -971,7 +994,8 @@ mod retry_tests {
             2,
             BackoffStrategy::Constant,
             JitterPolicy::None,
-        );
+        )
+        .unwrap();
         let mut js = MockJitterSource::new(vec![0]);
         assert_eq!(config.delay_for_attempt(0, &mut js), 1_000);
     }
@@ -984,8 +1008,11 @@ mod retry_tests {
         let expected = [100u64, 200, 400, 800, 1600, 3200];
         for (attempt, &exp) in expected.iter().enumerate() {
             let mut js = MockJitterSource::new(vec![0]);
-            assert_eq!(config.delay_for_attempt(attempt as u32, &mut js), exp,
-                "attempt {attempt}: expected {exp}");
+            assert_eq!(
+                config.delay_for_attempt(attempt as u32, &mut js),
+                exp,
+                "attempt {attempt}: expected {exp}"
+            );
         }
     }
 
@@ -996,7 +1023,15 @@ mod retry_tests {
     /// Linear backoff: base * (attempt + 1)
     #[test]
     fn test_linear_backoff_strategy() {
-        let config = RetryConfig::with_strategy(5, 100, 10_000, 2, BackoffStrategy::Linear, JitterPolicy::None);
+        let config = RetryConfig::with_strategy(
+            5,
+            100,
+            10_000,
+            2,
+            BackoffStrategy::Linear,
+            JitterPolicy::None,
+        )
+        .unwrap();
         let mut js = MockJitterSource::new(vec![0]);
         assert_eq!(config.delay_for_attempt(0, &mut js), 100);
         assert_eq!(config.delay_for_attempt(1, &mut js), 200);
@@ -1007,7 +1042,15 @@ mod retry_tests {
     /// Constant backoff: always base_delay_ms.
     #[test]
     fn test_constant_backoff_strategy() {
-        let config = RetryConfig::with_strategy(5, 250, 10_000, 2, BackoffStrategy::Constant, JitterPolicy::None);
+        let config = RetryConfig::with_strategy(
+            5,
+            250,
+            10_000,
+            2,
+            BackoffStrategy::Constant,
+            JitterPolicy::None,
+        )
+        .unwrap();
         let mut js = MockJitterSource::new(vec![0]);
         for i in 0..5 {
             assert_eq!(config.delay_for_attempt(i, &mut js), 250);
@@ -1017,7 +1060,15 @@ mod retry_tests {
     /// NoRetry strategy always returns 0 delay.
     #[test]
     fn test_no_retry_strategy() {
-        let config = RetryConfig::with_strategy(5, 100, 10_000, 2, BackoffStrategy::NoRetry, JitterPolicy::None);
+        let config = RetryConfig::with_strategy(
+            5,
+            100,
+            10_000,
+            2,
+            BackoffStrategy::NoRetry,
+            JitterPolicy::None,
+        )
+        .unwrap();
         let mut js = MockJitterSource::new(vec![0]);
         for i in 0..5 {
             assert_eq!(config.delay_for_attempt(i, &mut js), 0);
@@ -1061,7 +1112,15 @@ mod retry_tests {
     /// NoJitter policy: delay is deterministic for a given attempt.
     #[test]
     fn test_no_jitter_policy() {
-        let config = RetryConfig::with_strategy(4, 100, 10_000, 2, BackoffStrategy::Exponential, JitterPolicy::None);
+        let config = RetryConfig::with_strategy(
+            4,
+            100,
+            10_000,
+            2,
+            BackoffStrategy::Exponential,
+            JitterPolicy::None,
+        )
+        .unwrap();
         let mut js = MockJitterSource::new(vec![999]);
         assert_eq!(config.delay_for_attempt(0, &mut js), 100);
         assert_eq!(config.delay_for_attempt(1, &mut js), 200);
@@ -1071,7 +1130,15 @@ mod retry_tests {
     /// FullJitter uses seed and base_delay_ms/2 bound.
     #[test]
     fn test_full_jitter_policy() {
-        let config = RetryConfig::with_strategy(3, 100, 10_000, 2, BackoffStrategy::Exponential, JitterPolicy::Full);
+        let config = RetryConfig::with_strategy(
+            3,
+            100,
+            10_000,
+            2,
+            BackoffStrategy::Exponential,
+            JitterPolicy::Full,
+        )
+        .unwrap();
         let mut js = MockJitterSource::new(vec![10]);
         assert_eq!(config.delay_for_attempt(0, &mut js), 100 + 10);
         let mut js = MockJitterSource::new(vec![20]);
@@ -1081,7 +1148,15 @@ mod retry_tests {
     /// EqualJitter produces different results depending on sign bit.
     #[test]
     fn test_equal_jitter_policy() {
-        let config = RetryConfig::with_strategy(3, 100, 10_000, 2, BackoffStrategy::Exponential, JitterPolicy::Equal);
+        let config = RetryConfig::with_strategy(
+            3,
+            100,
+            10_000,
+            2,
+            BackoffStrategy::Exponential,
+            JitterPolicy::Equal,
+        )
+        .unwrap();
         // seed 0 => offset = 0 % 50 = 0, sign seed 1 => 1 % 2 = 1 (subtract)
         let mut js = MockJitterSource::new(vec![0, 1]);
         let delay = config.delay_for_attempt(0, &mut js);
@@ -1096,12 +1171,23 @@ mod retry_tests {
     /// NoRetry in retry_with_backoff still produces exactly one attempt.
     #[test]
     fn test_no_retry_with_backoff() {
-        let config = RetryConfig::with_strategy(5, 100, 10_000, 2, BackoffStrategy::NoRetry, JitterPolicy::None);
+        let config = RetryConfig::with_strategy(
+            5,
+            100,
+            10_000,
+            2,
+            BackoffStrategy::NoRetry,
+            JitterPolicy::None,
+        )
+        .unwrap();
         let mut calls = 0u32;
         let mut js = MockJitterSource::new(vec![0]);
         let result = retry_with_backoff(
             &config,
-            |_| { calls += 1; Err::<i32, _>(TestError::Transient) },
+            |_| {
+                calls += 1;
+                Err::<i32, _>(TestError::Transient)
+            },
             is_retryable_test,
             |_| {},
             &mut js,
@@ -1113,7 +1199,15 @@ mod retry_tests {
     /// Strategy propagates through retry_with_backoff.
     #[test]
     fn test_linear_backoff_through_retry() {
-        let config = RetryConfig::with_strategy(4, 100, 10_000, 2, BackoffStrategy::Linear, JitterPolicy::None);
+        let config = RetryConfig::with_strategy(
+            4,
+            100,
+            10_000,
+            2,
+            BackoffStrategy::Linear,
+            JitterPolicy::None,
+        )
+        .unwrap();
         let mut recorded: Vec<u64> = Vec::new();
         let mut js = MockJitterSource::new(vec![0]);
 
@@ -1134,7 +1228,15 @@ mod retry_tests {
     /// Linear cap at max_delay_ms.
     #[test]
     fn test_linear_backoff_capped_at_max() {
-        let config = RetryConfig::with_strategy(10, 1000, 3_000, 2, BackoffStrategy::Linear, JitterPolicy::None);
+        let config = RetryConfig::with_strategy(
+            10,
+            1000,
+            3_000,
+            2,
+            BackoffStrategy::Linear,
+            JitterPolicy::None,
+        )
+        .unwrap();
         let mut js = MockJitterSource::new(vec![0]);
         assert_eq!(config.delay_for_attempt(2, &mut js), 3_000);
         assert_eq!(config.delay_for_attempt(5, &mut js), 3_000);
@@ -1143,7 +1245,15 @@ mod retry_tests {
     /// Constant backoff with jitter still applies jitter.
     #[test]
     fn test_constant_backoff_with_full_jitter() {
-        let config = RetryConfig::with_strategy(3, 500, 10_000, 2, BackoffStrategy::Constant, JitterPolicy::Full);
+        let config = RetryConfig::with_strategy(
+            3,
+            500,
+            10_000,
+            2,
+            BackoffStrategy::Constant,
+            JitterPolicy::Full,
+        )
+        .unwrap();
         let mut js = MockJitterSource::new(vec![10, 20, 30]);
         assert_eq!(config.delay_for_attempt(0, &mut js), 500 + 10);
         assert_eq!(config.delay_for_attempt(1, &mut js), 500 + 20);
@@ -1295,7 +1405,8 @@ mod retry_tests {
             2,
             BackoffStrategy::Exponential,
             JitterPolicy::None,
-        );
+        )
+        .unwrap();
         let parent = TraceContext::root_from_seed("retry-parity");
 
         let mut plain_delays: Vec<u64> = Vec::new();
@@ -1346,7 +1457,10 @@ mod retry_tests {
             &mut js,
         );
 
-        assert_eq!(result, Ok(parent.child_for_attempt(2).span_id().to_string()));
+        assert_eq!(
+            result,
+            Ok(parent.child_for_attempt(2).span_id().to_string())
+        );
     }
 
     /// A retry loop nested inside another traced step keeps the outermost
@@ -1411,7 +1525,8 @@ mod retry_tests {
             1,
             BackoffStrategy::Linear,
             JitterPolicy::None,
-        );
+        )
+        .unwrap();
         let mut js = MockJitterSource::new(vec![0]);
         let delay = config.delay_for_attempt(u32::MAX, &mut js);
         assert!(delay <= config.max_delay_ms);
@@ -1538,7 +1653,8 @@ mod retry_tests {
             1,
             BackoffStrategy::Constant,
             JitterPolicy::Equal,
-        );
+        )
+        .unwrap();
         // offset = 1 % 2_500 = 1, sign = 0 % 2 = 0 (add branch).
         let mut js = MockJitterSource::new(vec![1, 0]);
         let delay = config.delay_for_attempt(0, &mut js);
@@ -1551,8 +1667,24 @@ mod retry_tests {
     fn test_largest_mock_jitter_never_exceeds_max_delay() {
         let configs = [
             RetryConfig::new(5, 1_000, 3_000, 2).unwrap(),
-            RetryConfig::with_strategy(5, 1_000, 3_000, 2, BackoffStrategy::Linear, JitterPolicy::Full).unwrap(),
-            RetryConfig::with_strategy(5, 1_000, 3_000, 2, BackoffStrategy::Constant, JitterPolicy::Equal).unwrap(),
+            RetryConfig::with_strategy(
+                5,
+                1_000,
+                3_000,
+                2,
+                BackoffStrategy::Linear,
+                JitterPolicy::Full,
+            )
+            .unwrap(),
+            RetryConfig::with_strategy(
+                5,
+                1_000,
+                3_000,
+                2,
+                BackoffStrategy::Constant,
+                JitterPolicy::Equal,
+            )
+            .unwrap(),
         ];
         for config in configs {
             for attempt in 0..5u32 {
@@ -1676,14 +1808,21 @@ mod retry_tests {
     /// The cap must clamp those to exactly 500.
     #[test]
     fn test_exponential_backoff_capped_at_max_delay() {
-        let config = RetryConfig::new(10, 100, 500, 2).unwrap()
+        let config = RetryConfig::new(10, 100, 500, 2)
+            .unwrap()
             .with_jitter_policy(JitterPolicy::None);
         let mut js = MockJitterSource::new(vec![0]);
 
-        assert_eq!(config.delay_for_attempt(3, &mut js), 500,
-            "uncapped=800 must be clamped to max_delay_ms=500");
-        assert_eq!(config.delay_for_attempt(5, &mut js), 500,
-            "uncapped=3200 must be clamped to max_delay_ms=500");
+        assert_eq!(
+            config.delay_for_attempt(3, &mut js),
+            500,
+            "uncapped=800 must be clamped to max_delay_ms=500"
+        );
+        assert_eq!(
+            config.delay_for_attempt(5, &mut js),
+            500,
+            "uncapped=3200 must be clamped to max_delay_ms=500"
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -1701,13 +1840,19 @@ mod retry_tests {
 
         let result = retry_with_backoff(
             &config,
-            |_| { calls += 1; Err::<i32, ErrorCode>(ErrorCode::ValidationError) },
+            |_| {
+                calls += 1;
+                Err::<i32, ErrorCode>(ErrorCode::ValidationError)
+            },
             |&code| is_retryable(code),
             |_| {},
             &mut js,
         );
 
         assert_eq!(result, Err(ErrorCode::ValidationError));
-        assert_eq!(calls, 1, "non-retryable error must stop after a single attempt");
+        assert_eq!(
+            calls, 1,
+            "non-retryable error must stop after a single attempt"
+        );
     }
 }

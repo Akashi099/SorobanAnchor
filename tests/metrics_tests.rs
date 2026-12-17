@@ -157,7 +157,7 @@ mod metrics_tests {
     #[test]
     fn retry_metered_success_on_first_attempt() {
         let metrics = MetricsRegistry::new();
-        let config = RetryConfig::new(3, 0, 0, 1);
+        let config = RetryConfig::new(3, 0, 0, 1).unwrap();
         let mut jitter = MockJitterSource::new(vec![0, 0, 0, 0]);
 
         let result: Result<u32, &str> = retry_with_backoff_metered(
@@ -180,7 +180,7 @@ mod metrics_tests {
     #[test]
     fn retry_metered_counts_each_attempt_and_backoff() {
         let metrics = MetricsRegistry::new();
-        let config = RetryConfig::new(5, 0, 0, 1);
+        let config = RetryConfig::new(5, 0, 0, 1).unwrap();
         let mut jitter = MockJitterSource::new(vec![0, 0, 0, 0, 0, 0]);
 
         // Fail twice, then succeed on the third attempt.
@@ -204,7 +204,7 @@ mod metrics_tests {
     #[test]
     fn retry_metered_exhaustion_records_failure() {
         let metrics = MetricsRegistry::new();
-        let config = RetryConfig::new(3, 0, 0, 1);
+        let config = RetryConfig::new(3, 0, 0, 1).unwrap();
         let mut jitter = MockJitterSource::new(vec![0, 0, 0, 0]);
 
         let result: Result<u32, &str> = retry_with_backoff_metered(
@@ -228,7 +228,7 @@ mod metrics_tests {
     #[test]
     fn retry_metered_non_retryable_fails_without_backoff() {
         let metrics = MetricsRegistry::new();
-        let config = RetryConfig::new(3, 0, 0, 1);
+        let config = RetryConfig::new(3, 0, 0, 1).unwrap();
         let mut jitter = MockJitterSource::new(vec![0, 0, 0, 0]);
 
         let result: Result<u32, &str> = retry_with_backoff_metered(
@@ -250,7 +250,7 @@ mod metrics_tests {
     #[test]
     fn retry_metered_keeps_operations_independent() {
         let metrics = MetricsRegistry::new();
-        let config = RetryConfig::new(3, 0, 0, 1);
+        let config = RetryConfig::new(3, 0, 0, 1).unwrap();
 
         let mut jitter = MockJitterSource::new(vec![0, 0, 0, 0]);
         let _: Result<u32, &str> = retry_with_backoff_metered(
