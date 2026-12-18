@@ -7,8 +7,8 @@ extern crate alloc;
 use alloc::string::String;
 
 use crate::domain_validator::validate_anchor_domain;
-use crate::errors::{AnchorKitError, ErrorCode};
 use crate::errors::normalize_asset_code;
+use crate::errors::{AnchorKitError, ErrorCode};
 use crate::sep6::TransactionStatus;
 use crate::url_normalizer::normalize_url;
 
@@ -116,9 +116,25 @@ pub struct Sep24TransactionStatusResponse {
 ///     Some("https://anchor.example.com"),
 /// ).is_err());
 /// ```
-pub fn validate_interactive_url(url: &str, allowed_origin: Option<&str>) -> Result<(), AnchorKitError> {
+pub fn validate_interactive_url(
+    url: &str,
+    allowed_origin: Option<&str>,
+) -> Result<(), AnchorKitError> {
     let normalized = normalize_url(url)?;
-    validate_anchor_domain(&normalized).map_err(|_| AnchorKitError::invalid_endpoint_format())?;
+    // Interactive URLs are endpoints: validate the origin portion (scheme +
+    // authority) so paths, queries, and fragments remain permitted.
+    let after_scheme = normalized
+        .strip_prefix("https://")
+        .ok_or_else(AnchorKitError::invalid_endpoint_format)?;
+    let authority = match after_scheme.find(|c: char| c == '/' || c == '?' || c == '#') {
+        Some(pos) => &after_scheme[..pos],
+        None => after_scheme,
+    };
+    if authority.is_empty() {
+        return Err(AnchorKitError::invalid_endpoint_format());
+    }
+    validate_anchor_domain(&alloc::format!("https://{}", authority))
+        .map_err(|_| AnchorKitError::invalid_endpoint_format())?;
 
     if normalized == "https://" {
         return Err(AnchorKitError::invalid_endpoint_format());
@@ -152,11 +168,12 @@ pub fn validate_interactive_url(url: &str, allowed_origin: Option<&str>) -> Resu
 /// Uses [`normalize_url`] to canonicalize the input first, then strips any
 /// trailing path, query, or fragment.
 fn extract_normalized_origin(normalized_url: &str) -> String {
-    let after_scheme = if let Some(rest) = normalized_url.find("://").map(|i| &normalized_url[i + 3..]) {
-        rest
-    } else {
-        return String::new();
-    };
+    let after_scheme =
+        if let Some(rest) = normalized_url.find("://").map(|i| &normalized_url[i + 3..]) {
+            rest
+        } else {
+            return String::new();
+        };
     let host_and_port = if let Some(slash) = after_scheme.find('/') {
         &after_scheme[..slash]
     } else {
@@ -164,7 +181,11 @@ fn extract_normalized_origin(normalized_url: &str) -> String {
     };
     let scheme_end = normalized_url.find("://").unwrap();
     let scheme = &normalized_url[..scheme_end];
-    alloc::format!("{}://{}", scheme.to_ascii_lowercase(), host_and_port.to_ascii_lowercase())
+    alloc::format!(
+        "{}://{}",
+        scheme.to_ascii_lowercase(),
+        host_and_port.to_ascii_lowercase()
+    )
 }
 
 /// Detect common open-redirect patterns in query parameters.
@@ -178,9 +199,19 @@ fn extract_normalized_origin(normalized_url: &str) -> String {
 /// not an open redirect).
 fn has_open_redirect_pattern(url: &str) -> bool {
     let param_names = [
-        "redirect", "redirect_url", "redirect_uri", "callback", "next",
-        "return_url", "return_uri", "continue", "dest", "destination",
-        "goto", "target", "to",
+        "redirect",
+        "redirect_url",
+        "redirect_uri",
+        "callback",
+        "next",
+        "return_url",
+        "return_uri",
+        "continue",
+        "dest",
+        "destination",
+        "goto",
+        "target",
+        "to",
     ];
 
     let query_start = match url.find('?') {
@@ -207,16 +238,25 @@ fn percent_decode_query_component(input: &str) -> String {
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
-            b'+' => { decoded.push(' '); index += 1; }
+            b'+' => {
+                decoded.push(' ');
+                index += 1;
+            },
             b'%' if index + 2 < bytes.len() => {
                 let high = (bytes[index + 1] as char).to_digit(16);
                 let low = (bytes[index + 2] as char).to_digit(16);
                 if let (Some(high), Some(low)) = (high, low) {
                     decoded.push((high * 16 + low) as u8 as char);
                     index += 3;
-                } else { decoded.push('%'); index += 1; }
-            }
-            byte => { decoded.push(byte as char); index += 1; }
+                } else {
+                    decoded.push('%');
+                    index += 1;
+                }
+            },
+            byte => {
+                decoded.push(byte as char);
+                index += 1;
+            },
         }
     }
     decoded
@@ -495,10 +535,12 @@ pub fn fetch_sep24_transaction_status(
             let normalized = normalize_url(url)?;
             validate_interactive_url(&normalized, None)?;
             Some(normalized)
-        }
+        },
         None => None,
     };
-    let asset_code = raw.asset_code.as_deref()
+    let asset_code = raw
+        .asset_code
+        .as_deref()
         .map(normalize_asset_code)
         .transpose()?;
 
@@ -545,7 +587,9 @@ mod tests {
 
     #[test]
     fn test_validate_interactive_url_rejects_userinfo() {
-        assert!(validate_interactive_url("https://user:pass@anchor.example.com/deposit", None).is_err());
+        assert!(
+            validate_interactive_url("https://user:pass@anchor.example.com/deposit", None).is_err()
+        );
         assert!(validate_interactive_url("https://user@anchor.example.com/deposit", None).is_err());
     }
 
@@ -557,7 +601,11 @@ mod tests {
 
     #[test]
     fn test_validate_interactive_url_accepts_valid_with_path_and_query() {
-        assert!(validate_interactive_url("https://anchor.example.com/sep24/deposit?asset=USDC", None).is_ok());
+        assert!(validate_interactive_url(
+            "https://anchor.example.com/sep24/deposit?asset=USDC",
+            None
+        )
+        .is_ok());
     }
 
     #[test]
@@ -585,7 +633,8 @@ mod tests {
         assert!(validate_interactive_url(
             "https://anchor.example.com/auth?redirect=https://evil.com",
             None,
-        ).is_err());
+        )
+        .is_err());
     }
 
     #[test]
@@ -593,7 +642,8 @@ mod tests {
         assert!(validate_interactive_url(
             "https://anchor.example.com/return?callback=https://phish.com",
             None,
-        ).is_err());
+        )
+        .is_err());
     }
 
     #[test]
@@ -601,7 +651,8 @@ mod tests {
         assert!(validate_interactive_url(
             "https://anchor.example.com/login?next=https://malicious.com",
             None,
-        ).is_err());
+        )
+        .is_err());
     }
 
     #[test]
@@ -609,15 +660,15 @@ mod tests {
         assert!(validate_interactive_url(
             "https://anchor.example.com/auth?redirect=/local/path",
             None,
-        ).is_ok());
+        )
+        .is_ok());
     }
 
     #[test]
     fn test_validate_interactive_url_accepts_redirect_empty_value() {
-        assert!(validate_interactive_url(
-            "https://anchor.example.com/auth?redirect=",
-            None,
-        ).is_ok());
+        assert!(
+            validate_interactive_url("https://anchor.example.com/auth?redirect=", None,).is_ok()
+        );
     }
 
     #[test]
@@ -625,7 +676,8 @@ mod tests {
         assert!(validate_interactive_url(
             "https://anchor.example.com/checkout?return_url=https://evil.org/capture",
             None,
-        ).is_err());
+        )
+        .is_err());
     }
 
     #[test]
@@ -633,7 +685,8 @@ mod tests {
         assert!(validate_interactive_url(
             "https://anchor.example.com/deposit?asset=USDC&amount=100",
             None,
-        ).is_ok());
+        )
+        .is_ok());
     }
 
     // -----------------------------------------------------------------------
@@ -1010,7 +1063,10 @@ mod tests {
             asset_code: None,
         };
         let result = fetch_sep24_transaction_status(raw).unwrap();
-        assert_eq!(result.stellar_transaction_id, Some("stellar-abc-123".to_string()));
+        assert_eq!(
+            result.stellar_transaction_id,
+            Some("stellar-abc-123".to_string())
+        );
     }
 
     #[test]

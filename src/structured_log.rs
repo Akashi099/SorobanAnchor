@@ -203,7 +203,7 @@ pub(crate) fn write_json_string(out: &mut String, s: &str) {
             '\t' => out.push_str("\\t"),
             c if (c as u32) < 0x20 => {
                 let _ = write!(out, "\\u{:04x}", c as u32);
-            }
+            },
             c => out.push(c),
         }
     }
@@ -236,13 +236,13 @@ impl LogRecord {
                 FieldValue::Str(s) => write_json_string(&mut out, s),
                 FieldValue::U64(n) => {
                     let _ = write!(out, "{}", n);
-                }
+                },
                 FieldValue::I64(n) => {
                     let _ = write!(out, "{}", n);
-                }
+                },
                 FieldValue::Bool(b) => {
                     let _ = write!(out, "{}", b);
-                }
+                },
             }
         }
         out.push_str("}}");
@@ -251,10 +251,7 @@ impl LogRecord {
 
     /// Return the value of a named field, if present.
     pub fn field(&self, key: &str) -> Option<&FieldValue> {
-        self.fields
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v)
+        self.fields.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 }
 
@@ -475,7 +472,7 @@ where
                 &[("attestor", attestor.into())],
             );
             Ok(value)
-        }
+        },
         Err(err) => {
             logger.error(
                 events::ATTESTOR_REGISTRATION_FAILED,
@@ -486,7 +483,7 @@ where
                 ],
             );
             Err(err)
-        }
+        },
     }
 }
 
@@ -536,7 +533,10 @@ mod tests {
         logger.info("stream.message", 2, &[("message", "before\nafter".into())]);
         let line = &logger.json_lines()[0];
         assert_eq!(line.matches('\n').count(), 0);
-        assert!(line.contains("\\\"message\\\":\\\"before\\\\nafter\\\""));
+        assert!(
+            line.contains("\"message\":\"before\\nafter\""),
+            "serialized line was: {line}"
+        );
     }
 
     #[test]
@@ -566,7 +566,16 @@ mod tests {
     fn attribute_count_is_capped_without_changing_order_or_values() {
         let logger = StructuredLogger::new();
         let fields: Vec<(&str, FieldValue)> = (0..MAX_LOG_ATTRIBUTES + 1)
-            .map(|i| (if i == MAX_LOG_ATTRIBUTES { "overflow" } else { "field" }, (i as u64).into()))
+            .map(|i| {
+                (
+                    if i == MAX_LOG_ATTRIBUTES {
+                        "overflow"
+                    } else {
+                        "field"
+                    },
+                    (i as u64).into(),
+                )
+            })
             .collect();
         assert!(logger.info("bounded", 0, &fields));
         let record = &logger.records()[0];

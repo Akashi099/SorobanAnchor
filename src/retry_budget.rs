@@ -338,7 +338,7 @@ mod tests {
 
         let result: Result<u32, &str> = execute_with_budget(
             &mut budget,
-            |_| { calls += 1; Err::<(), _>("permanent") },
+            |_| { calls += 1; Err::<u32, _>("permanent") },
             |_| false,
             |_| {},
             |_| "exhausted",
@@ -356,7 +356,7 @@ mod tests {
 
         let result: Result<u32, &str> = execute_with_budget(
             &mut budget,
-            |_| { calls += 1; Err::<(), _>("transient") },
+            |_| { calls += 1; Err::<u32, _>("transient") },
             |_| true,
             |_| {},
             |_| "exhausted",

@@ -6,8 +6,8 @@
 extern crate alloc;
 use alloc::string::String;
 
-use crate::errors::Error;
 use crate::errors::normalize_asset_code;
+use crate::errors::Error;
 
 // ── Status normalization ──────────────────────────────────────────────────────
 
@@ -276,9 +276,9 @@ impl TransactionStatus {
             "pending_external" => Self::PendingExternal,
             "pending_anchor" => Self::PendingAnchor,
             "pending_trust" => Self::PendingTrust,
-            "pending_user"
-            | "pending_user_transfer_start"
-            | "pending_user_transfer_complete" => Self::PendingUser,
+            "pending_user" | "pending_user_transfer_start" | "pending_user_transfer_complete" => {
+                Self::PendingUser
+            },
             "completed" => Self::Completed,
             "refunded" => Self::Refunded,
             "expired" => Self::Expired,
@@ -288,7 +288,9 @@ impl TransactionStatus {
             "too_small" => Self::TooSmall,
             "too_large" => Self::TooLarge,
             "pending_stellar" => Self::PendingStellar,
-            "waiting_customer_action" | "pending_customer_info_update" => Self::WaitingCustomerAction,
+            "waiting_customer_action" | "pending_customer_info_update" => {
+                Self::WaitingCustomerAction
+            },
             _ => Self::Error,
         }
     }
@@ -350,7 +352,9 @@ impl TransactionStatus {
             Self::Completed => StatusCategory::Completed,
             Self::Refunded => StatusCategory::Refunded,
             Self::Expired => StatusCategory::Expired,
-            Self::NoMarket | Self::TooSmall | Self::TooLarge | Self::Error => StatusCategory::Failed,
+            Self::NoMarket | Self::TooSmall | Self::TooLarge | Self::Error => {
+                StatusCategory::Failed
+            },
         }
     }
 }
@@ -524,14 +528,17 @@ const VALID_MEMO_TYPES: &[&str] = &["text", "id", "hash"];
 /// Returns an error when:
 /// - `memo` is `Some` but `memo_type` is `None`
 /// - `memo_type` is `Some` but not one of `"text"`, `"id"`, `"hash"`
-fn validate_memo_pair(memo: Option<&str>, memo_type: Option<&str>) -> Result<(), crate::errors::Error> {
+fn validate_memo_pair(
+    memo: Option<&str>,
+    memo_type: Option<&str>,
+) -> Result<(), crate::errors::Error> {
     if memo.is_some() {
         match memo_type {
             None => return Err(crate::errors::Error::invalid_transaction_intent()),
             Some(mt) if !VALID_MEMO_TYPES.contains(&mt) => {
                 return Err(crate::errors::Error::invalid_transaction_intent());
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
     Ok(())
@@ -664,8 +671,13 @@ pub fn initiate_deposit(raw: RawDepositResponse) -> Result<DepositResponse, Erro
         return Err(Error::invalid_transaction_intent());
     }
     validate_amount_ordering(raw.min_amount, raw.max_amount)?;
-    validate_memo_pair(raw.stellar_memo.as_deref(), raw.stellar_memo_type.as_deref())?;
-    let asset_code = raw.asset_code.as_deref()
+    validate_memo_pair(
+        raw.stellar_memo.as_deref(),
+        raw.stellar_memo_type.as_deref(),
+    )?;
+    let asset_code = raw
+        .asset_code
+        .as_deref()
         .map(normalize_asset_code)
         .transpose()?;
 
@@ -740,7 +752,9 @@ pub fn initiate_withdrawal(raw: RawWithdrawalResponse) -> Result<WithdrawalRespo
     }
     validate_amount_ordering(raw.min_amount, raw.max_amount)?;
     validate_memo_pair(raw.memo.as_deref(), raw.memo_type.as_deref())?;
-    let asset_code = raw.asset_code.as_deref()
+    let asset_code = raw
+        .asset_code
+        .as_deref()
         .map(normalize_asset_code)
         .transpose()?;
 
@@ -950,9 +964,9 @@ where
     F: FnMut(&str) -> Result<TransactionStatusResponse, crate::errors::Error>,
     S: FnMut(u64),
 {
-    use crate::retry::{retry_with_backoff, RetryConfig, MockJitterSource};
+    use crate::retry::{retry_with_backoff, MockJitterSource, RetryConfig};
 
-    let retry_cfg = RetryConfig::new(3, 100, 1_000, 2);
+    let retry_cfg = RetryConfig::new(3, 100, 1_000, 2).unwrap_or_default();
     let mut elapsed_ms: u64 = 0;
 
     loop {
@@ -971,7 +985,7 @@ where
                 if config.terminal_states.contains(&resp.status) {
                     return PollResult::Completed(resp);
                 }
-            }
+            },
         }
 
         if elapsed_ms + config.interval_ms >= config.max_duration_ms {
@@ -989,7 +1003,7 @@ where
 mod tests {
     use super::*;
     use alloc::string::ToString;
-    use alloc::{vec};
+    use alloc::vec;
 
     fn raw_deposit() -> RawDepositResponse {
         RawDepositResponse {
@@ -1045,14 +1059,20 @@ mod tests {
     fn test_initiate_deposit_missing_fields_returns_error() {
         let mut raw = raw_deposit();
         raw.transaction_id = "".to_string();
-        assert_eq!(initiate_deposit(raw), Err(Error::invalid_transaction_intent()));
+        assert_eq!(
+            initiate_deposit(raw),
+            Err(Error::invalid_transaction_intent())
+        );
     }
 
     #[test]
     fn test_initiate_deposit_blank_transaction_id_rejected() {
         let mut raw = raw_deposit();
         raw.transaction_id = "   ".to_string();
-        assert_eq!(initiate_deposit(raw), Err(Error::invalid_transaction_intent()));
+        assert_eq!(
+            initiate_deposit(raw),
+            Err(Error::invalid_transaction_intent())
+        );
     }
 
     #[test]
@@ -1231,7 +1251,10 @@ mod tests {
             },
             |_| {},
         );
-        assert_eq!(result, PollResult::Completed(make_response(TransactionStatus::Completed)));
+        assert_eq!(
+            result,
+            PollResult::Completed(make_response(TransactionStatus::Completed))
+        );
         assert_eq!(call_count, 1);
     }
 
@@ -1273,7 +1296,10 @@ mod tests {
             },
             |_| {},
         );
-        assert_eq!(result, PollResult::Completed(make_response(TransactionStatus::Completed)));
+        assert_eq!(
+            result,
+            PollResult::Completed(make_response(TransactionStatus::Completed))
+        );
         assert_eq!(call_count, 3);
     }
 
@@ -1284,7 +1310,10 @@ mod tests {
         let mut raw = raw_deposit();
         raw.stellar_memo = Some("12345".to_string());
         raw.stellar_memo_type = None;
-        assert_eq!(initiate_deposit(raw), Err(Error::invalid_transaction_intent()));
+        assert_eq!(
+            initiate_deposit(raw),
+            Err(Error::invalid_transaction_intent())
+        );
     }
 
     #[test]
@@ -1292,7 +1321,10 @@ mod tests {
         let mut raw = raw_deposit();
         raw.stellar_memo = Some("12345".to_string());
         raw.stellar_memo_type = Some("fax".to_string()); // invalid type
-        assert_eq!(initiate_deposit(raw), Err(Error::invalid_transaction_intent()));
+        assert_eq!(
+            initiate_deposit(raw),
+            Err(Error::invalid_transaction_intent())
+        );
     }
 
     #[test]
@@ -1332,7 +1364,10 @@ mod tests {
         let mut raw = raw_withdrawal();
         raw.memo = Some("12345".to_string());
         raw.memo_type = None;
-        assert_eq!(initiate_withdrawal(raw), Err(Error::invalid_transaction_intent()));
+        assert_eq!(
+            initiate_withdrawal(raw),
+            Err(Error::invalid_transaction_intent())
+        );
     }
 
     #[test]
@@ -1340,7 +1375,10 @@ mod tests {
         let mut raw = raw_withdrawal();
         raw.memo = Some("12345".to_string());
         raw.memo_type = Some("telegraph".to_string());
-        assert_eq!(initiate_withdrawal(raw), Err(Error::invalid_transaction_intent()));
+        assert_eq!(
+            initiate_withdrawal(raw),
+            Err(Error::invalid_transaction_intent())
+        );
     }
 
     #[test]
@@ -1359,8 +1397,14 @@ mod tests {
 
     #[test]
     fn test_status_pending_stellar_round_trip() {
-        assert_eq!(TransactionStatus::from_str("pending_stellar"), TransactionStatus::PendingStellar);
-        assert_eq!(TransactionStatus::PendingStellar.as_str(), "pending_stellar");
+        assert_eq!(
+            TransactionStatus::from_str("pending_stellar"),
+            TransactionStatus::PendingStellar
+        );
+        assert_eq!(
+            TransactionStatus::PendingStellar.as_str(),
+            "pending_stellar"
+        );
     }
 
     #[test]
@@ -1369,7 +1413,10 @@ mod tests {
             TransactionStatus::from_str("waiting_customer_action"),
             TransactionStatus::WaitingCustomerAction
         );
-        assert_eq!(TransactionStatus::WaitingCustomerAction.as_str(), "waiting_customer_action");
+        assert_eq!(
+            TransactionStatus::WaitingCustomerAction.as_str(),
+            "waiting_customer_action"
+        );
     }
 
     // ── #846 pending_customer_info_update must not fall through to Error ─────
@@ -1409,7 +1456,11 @@ mod tests {
                 |_| Ok(make_response(status.clone())),
                 |_| {},
             );
-            assert!(matches!(result, PollResult::Completed(_)), "expected Completed for {:?}", status);
+            assert!(
+                matches!(result, PollResult::Completed(_)),
+                "expected Completed for {:?}",
+                status
+            );
         }
     }
 
@@ -1427,23 +1478,37 @@ mod tests {
             TransactionStatus::PendingStellar,
             TransactionStatus::WaitingCustomerAction,
         ] {
-            assert_eq!(status.classify(), StatusCategory::Active, "expected Active for {:?}", status);
+            assert_eq!(
+                status.classify(),
+                StatusCategory::Active,
+                "expected Active for {:?}",
+                status
+            );
         }
     }
 
     #[test]
     fn test_transaction_status_classify_completed() {
-        assert_eq!(TransactionStatus::Completed.classify(), StatusCategory::Completed);
+        assert_eq!(
+            TransactionStatus::Completed.classify(),
+            StatusCategory::Completed
+        );
     }
 
     #[test]
     fn test_transaction_status_classify_refunded() {
-        assert_eq!(TransactionStatus::Refunded.classify(), StatusCategory::Refunded);
+        assert_eq!(
+            TransactionStatus::Refunded.classify(),
+            StatusCategory::Refunded
+        );
     }
 
     #[test]
     fn test_transaction_status_classify_expired() {
-        assert_eq!(TransactionStatus::Expired.classify(), StatusCategory::Expired);
+        assert_eq!(
+            TransactionStatus::Expired.classify(),
+            StatusCategory::Expired
+        );
     }
 
     #[test]
@@ -1454,7 +1519,12 @@ mod tests {
             TransactionStatus::TooLarge,
             TransactionStatus::Error,
         ] {
-            assert_eq!(status.classify(), StatusCategory::Failed, "expected Failed for {:?}", status);
+            assert_eq!(
+                status.classify(),
+                StatusCategory::Failed,
+                "expected Failed for {:?}",
+                status
+            );
         }
     }
 
@@ -1468,24 +1538,45 @@ mod tests {
         assert_eq!(classify_status_str("no_market"), StatusCategory::Failed);
         assert_eq!(classify_status_str("too_small"), StatusCategory::Failed);
         assert_eq!(classify_status_str("too_large"), StatusCategory::Failed);
-        assert_eq!(classify_status_str("garbage_status"), StatusCategory::Unknown);
+        assert_eq!(
+            classify_status_str("garbage_status"),
+            StatusCategory::Unknown
+        );
         assert_eq!(classify_status_str(""), StatusCategory::Unknown);
     }
 
     #[test]
     fn test_classify_status_str_normalizes_input() {
-        assert_eq!(classify_status_str("  COMPLETED  "), StatusCategory::Completed);
-        assert_eq!(classify_status_str("PENDING_EXTERNAL"), StatusCategory::Active);
-        assert_eq!(classify_status_str("  pending_user  "), StatusCategory::Active);
+        assert_eq!(
+            classify_status_str("  COMPLETED  "),
+            StatusCategory::Completed
+        );
+        assert_eq!(
+            classify_status_str("PENDING_EXTERNAL"),
+            StatusCategory::Active
+        );
+        assert_eq!(
+            classify_status_str("  pending_user  "),
+            StatusCategory::Active
+        );
     }
 
     // ── #613 Edge-case normalization ─────────────────────────────────────────
 
     #[test]
     fn test_status_from_str_case_insensitive() {
-        assert_eq!(TransactionStatus::from_str("COMPLETED"), TransactionStatus::Completed);
-        assert_eq!(TransactionStatus::from_str("Pending_External"), TransactionStatus::PendingExternal);
-        assert_eq!(TransactionStatus::from_str("  PENDING  "), TransactionStatus::Pending);
+        assert_eq!(
+            TransactionStatus::from_str("COMPLETED"),
+            TransactionStatus::Completed
+        );
+        assert_eq!(
+            TransactionStatus::from_str("Pending_External"),
+            TransactionStatus::PendingExternal
+        );
+        assert_eq!(
+            TransactionStatus::from_str("  PENDING  "),
+            TransactionStatus::Pending
+        );
     }
 
     #[test]
@@ -1533,7 +1624,10 @@ mod tests {
         let mut raw = raw_deposit();
         raw.min_amount = Some(100);
         raw.max_amount = Some(10);
-        assert_eq!(initiate_deposit(raw), Err(Error::invalid_transaction_intent()));
+        assert_eq!(
+            initiate_deposit(raw),
+            Err(Error::invalid_transaction_intent())
+        );
     }
 
     #[test]
@@ -1549,7 +1643,10 @@ mod tests {
         let mut raw = raw_withdrawal();
         raw.min_amount = Some(100);
         raw.max_amount = Some(10);
-        assert_eq!(initiate_withdrawal(raw), Err(Error::invalid_transaction_intent()));
+        assert_eq!(
+            initiate_withdrawal(raw),
+            Err(Error::invalid_transaction_intent())
+        );
     }
 
     #[test]
@@ -1567,13 +1664,24 @@ mod tests {
             ("PENDING_EXTERNAL", TransactionStatus::PendingExternal),
             ("Pending_Anchor", TransactionStatus::PendingAnchor),
             ("  PENDING_TRUST  ", TransactionStatus::PendingTrust),
-            ("PENDING_USER_TRANSFER_START", TransactionStatus::PendingUser),
-            ("Pending_User_Transfer_Complete", TransactionStatus::PendingUser),
+            (
+                "PENDING_USER_TRANSFER_START",
+                TransactionStatus::PendingUser,
+            ),
+            (
+                "Pending_User_Transfer_Complete",
+                TransactionStatus::PendingUser,
+            ),
             ("NO_MARKET", TransactionStatus::NoMarket),
             ("TOO_SMALL", TransactionStatus::TooSmall),
             ("TOO_LARGE", TransactionStatus::TooLarge),
         ] {
-            assert_eq!(TransactionStatus::from_str(input), *expected, "mismatch for '{}'", input);
+            assert_eq!(
+                TransactionStatus::from_str(input),
+                *expected,
+                "mismatch for '{}'",
+                input
+            );
         }
     }
 
@@ -1682,13 +1790,19 @@ mod tests {
         let resp = fetch_transaction_status(raw).unwrap();
         assert_eq!(resp.status, TransactionStatus::PendingExternal);
         // The free-form description must not be lowercased or trimmed.
-        assert_eq!(resp.message.as_deref(), Some("Awaiting BANK Transfer #42  "));
+        assert_eq!(
+            resp.message.as_deref(),
+            Some("Awaiting BANK Transfer #42  ")
+        );
     }
 
     #[test]
     fn test_status_case_unknown_stays_unknown_regardless_of_casing() {
         for variant in ["Totally_Unknown", "TOTALLY_UNKNOWN", "  totally_unknown  "] {
-            assert_eq!(TransactionStatus::from_str(variant), TransactionStatus::Error);
+            assert_eq!(
+                TransactionStatus::from_str(variant),
+                TransactionStatus::Error
+            );
             assert_eq!(classify_status_str(variant), StatusCategory::Unknown);
         }
     }
@@ -1697,8 +1811,14 @@ mod tests {
     fn test_vendor_status_map_lookup_is_case_insensitive() {
         let mut map = VendorStatusMap::new();
         map.register("ACH_Processing", TransactionStatus::PendingExternal);
-        assert_eq!(map.resolve("ach_processing").canonical, TransactionStatus::PendingExternal);
-        assert_eq!(map.resolve("ACH_PROCESSING").canonical, TransactionStatus::PendingExternal);
+        assert_eq!(
+            map.resolve("ach_processing").canonical,
+            TransactionStatus::PendingExternal
+        );
+        assert_eq!(
+            map.resolve("ACH_PROCESSING").canonical,
+            TransactionStatus::PendingExternal
+        );
         assert!(map.contains("Ach_Processing"));
     }
 
@@ -1717,25 +1837,25 @@ mod tests {
 
         let cases: &[(&str, TransactionStatus)] = &[
             // ── pending variants ──────────────────────────────────────────────
-            ("pending",                     Pending),
-            ("PENDING",                     Pending),
-            ("pending_external",            PendingExternal),
-            ("PENDING_EXTERNAL",            PendingExternal),
-            ("Pending_External",            PendingExternal),
-            ("pending_anchor",              PendingAnchor),
-            ("pending_user",                PendingUser),
+            ("pending", Pending),
+            ("PENDING", Pending),
+            ("pending_external", PendingExternal),
+            ("PENDING_EXTERNAL", PendingExternal),
+            ("Pending_External", PendingExternal),
+            ("pending_anchor", PendingAnchor),
+            ("pending_user", PendingUser),
             ("pending_user_transfer_start", PendingUser),
-            ("  pending_user  ",            PendingUser),
-            ("incomplete",                  Incomplete),
+            ("  pending_user  ", PendingUser),
+            ("incomplete", Incomplete),
             // ── completed variant ─────────────────────────────────────────────
-            ("completed",                   Completed),
-            ("COMPLETED",                   Completed),
-            ("  Completed  ",               Completed),
+            ("completed", Completed),
+            ("COMPLETED", Completed),
+            ("  Completed  ", Completed),
             // ── unknown / unrecognised inputs ─────────────────────────────────
-            ("unrecognised_status",         Error),
-            ("",                            Error),
-            ("   ",                         Error),
-            ("TOTALLY_UNKNOWN",             Error),
+            ("unrecognised_status", Error),
+            ("", Error),
+            ("   ", Error),
+            ("TOTALLY_UNKNOWN", Error),
         ];
 
         for (raw, expected) in cases {
@@ -1763,7 +1883,11 @@ mod tests {
     #[test]
     fn test_parse_sep6_amount_rejects_negative() {
         for neg in ["-1", "-0", "-0.0", "  -100  ", "-999999999"] {
-            assert!(parse_sep6_amount(neg).is_err(), "'{}' must be rejected", neg);
+            assert!(
+                parse_sep6_amount(neg).is_err(),
+                "'{}' must be rejected",
+                neg
+            );
         }
         assert_eq!(
             parse_sep6_amount("-5").unwrap_err(),
@@ -1784,10 +1908,156 @@ mod tests {
     #[test]
     fn test_parse_sep6_amount_rejects_malformed_and_lossy() {
         for bad in [
-            "", "   ", "+1", "abc", "1.5", "1.", ".5", "1_000", "1e3", "1 000",
+            "",
+            "   ",
+            "+1",
+            "abc",
+            "1.5",
+            "1.",
+            ".5",
+            "1_000",
+            "1e3",
+            "1 000",
             "99999999999999999999999999",
         ] {
-            assert!(parse_sep6_amount(bad).is_err(), "'{}' must be rejected", bad);
+            assert!(
+                parse_sep6_amount(bad).is_err(),
+                "'{}' must be rejected",
+                bad
+            );
+        }
+    }
+
+    // ── Forward-compatible payload parsing ────────────────────────────────────
+    //
+    // The `Raw*` structs are populated field-by-field by callers mapping an
+    // anchor's JSON body. These tests pin the forward-compatibility contract:
+    // known fields are retained, absent optional fields stay `None`, and any
+    // unknown future keys are ignored rather than rejected. Amount strings
+    // cross the typed boundary through `parse_sep6_amount`. Fixtures are
+    // synthetic only (reserved example domain, no credentials) — see
+    // docs/mock/README.md for the shipped fixture catalog.
+    #[cfg(feature = "std")]
+    mod forward_compat {
+        use super::*;
+
+        fn payload_str<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+            v.get(key).and_then(|x| x.as_str())
+        }
+
+        fn payload_amount(v: &serde_json::Value, key: &str) -> Option<u64> {
+            payload_str(v, key).and_then(|s| parse_sep6_amount(s).ok())
+        }
+
+        fn deposit_from_payload(payload: &str) -> RawDepositResponse {
+            let v: serde_json::Value =
+                serde_json::from_str(payload).expect("synthetic payload must be valid JSON");
+            RawDepositResponse {
+                transaction_id: payload_str(&v, "transaction_id")
+                    .unwrap_or_default()
+                    .to_string(),
+                how: payload_str(&v, "how").unwrap_or_default().to_string(),
+                extra_info: payload_str(&v, "extra_info").map(|s| s.to_string()),
+                min_amount: payload_amount(&v, "min_amount"),
+                max_amount: payload_amount(&v, "max_amount"),
+                fee_fixed: payload_amount(&v, "fee_fixed"),
+                status: payload_str(&v, "status").map(|s| s.to_string()),
+                clawback_enabled: v.get("clawback_enabled").and_then(|x| x.as_bool()),
+                stellar_memo: payload_str(&v, "stellar_memo").map(|s| s.to_string()),
+                stellar_memo_type: payload_str(&v, "stellar_memo_type").map(|s| s.to_string()),
+                asset_code: payload_str(&v, "asset_code").map(|s| s.to_string()),
+            }
+        }
+
+        fn transaction_from_payload(payload: &str) -> RawTransactionResponse {
+            let v: serde_json::Value =
+                serde_json::from_str(payload).expect("synthetic payload must be valid JSON");
+            RawTransactionResponse {
+                transaction_id: payload_str(&v, "transaction_id")
+                    .unwrap_or_default()
+                    .to_string(),
+                kind: payload_str(&v, "kind").map(|s| s.to_string()),
+                status: payload_str(&v, "status").unwrap_or_default().to_string(),
+                amount_in: payload_amount(&v, "amount_in"),
+                amount_out: payload_amount(&v, "amount_out"),
+                amount_fee: payload_amount(&v, "amount_fee"),
+                message: payload_str(&v, "message").map(|s| s.to_string()),
+            }
+        }
+
+        #[test]
+        fn test_deposit_payload_with_unknown_fields_retains_known_fields() {
+            let payload = r#"{
+                "transaction_id": "txn-fwd-001",
+                "how": "Send USDC to the mock anchor address",
+                "extra_info": "synthetic extra",
+                "min_amount": "10",
+                "max_amount": "10000",
+                "fee_fixed": "1",
+                "status": "pending_external",
+                "stellar_memo": "MOCKFWD",
+                "stellar_memo_type": "text",
+                "asset_code": "usdc",
+                "kyc_status": "pending",
+                "future_anchor_field": {"nested": true},
+                "anchor_logo_url": "https://mock-anchor.example.com/logo.png"
+            }"#;
+            let raw = deposit_from_payload(payload);
+            let resp = initiate_deposit(raw).expect("payload with unknown fields must parse");
+            assert_eq!(resp.transaction_id, "txn-fwd-001");
+            assert_eq!(resp.extra_info.as_deref(), Some("synthetic extra"));
+            assert_eq!(resp.status, TransactionStatus::PendingExternal);
+            assert_eq!(resp.min_amount, Some(10));
+            assert_eq!(resp.max_amount, Some(10_000));
+            assert_eq!(resp.fee_fixed, Some(1));
+            assert_eq!(resp.stellar_memo_type.as_deref(), Some("text"));
+            assert_eq!(resp.asset_code.as_deref(), Some("USDC"));
+        }
+
+        #[test]
+        fn test_deposit_payload_with_absent_optionals_keeps_none() {
+            let payload = r#"{
+                "transaction_id": "txn-fwd-002",
+                "how": "Send funds",
+                "status": "PENDING_EXTERNAL",
+                "unknown_tomorrow_field": 42
+            }"#;
+            let raw = deposit_from_payload(payload);
+            assert!(raw.extra_info.is_none());
+            assert!(raw.min_amount.is_none());
+            assert!(raw.stellar_memo.is_none());
+            let resp = initiate_deposit(raw).expect("absent optionals must parse");
+            assert_eq!(resp.status, TransactionStatus::PendingExternal);
+            assert_eq!(resp.min_amount, None);
+            assert_eq!(resp.max_amount, None);
+        }
+
+        #[test]
+        fn test_transaction_payload_with_unknown_fields_retains_known_fields() {
+            let payload = r#"{
+                "transaction_id": "txn-fwd-003",
+                "kind": "withdrawal",
+                "status": "completed",
+                "amount_in": "100",
+                "amount_out": "99",
+                "amount_fee": "1",
+                "message": "Awaiting BANK Transfer #42  ",
+                "external_ref": "ignored-future-key",
+                "anchor_rating": 4.9
+            }"#;
+            let raw = transaction_from_payload(payload);
+            let resp =
+                fetch_transaction_status(raw).expect("payload with unknown fields must parse");
+            assert_eq!(resp.transaction_id, "txn-fwd-003");
+            assert_eq!(resp.kind, TransactionKind::Withdrawal);
+            assert_eq!(resp.status, TransactionStatus::Completed);
+            assert_eq!(resp.amount_in, Some(100));
+            assert_eq!(resp.amount_out, Some(99));
+            assert_eq!(resp.amount_fee, Some(1));
+            assert_eq!(
+                resp.message.as_deref(),
+                Some("Awaiting BANK Transfer #42  ")
+            );
         }
     }
 

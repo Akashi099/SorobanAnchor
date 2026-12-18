@@ -290,6 +290,26 @@ impl AdminAuditLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soroban_sdk::testutils::{Ledger, LedgerInfo};
+    use soroban_sdk::Env;
+    use crate::contract::AnchorKitContract;
+
+    fn make_env() -> (Env, soroban_sdk::Address) {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set(LedgerInfo {
+            timestamp: 1_000,
+            protocol_version: 21,
+            sequence_number: 1,
+            network_id: Default::default(),
+            base_reserve: 0,
+            min_persistent_entry_ttl: 4096,
+            min_temp_entry_ttl: 16,
+            max_entry_ttl: 6_312_000,
+        });
+        let cid = env.register_contract(None, AnchorKitContract);
+        (env, cid)
+    }
 
     #[test]
     fn test_admin_audit_log_config_default() {
@@ -320,5 +340,148 @@ mod tests {
         // Normal increments must still produce consecutive IDs.
         let normal: u64 = 41;
         assert_eq!(normal.checked_add(1), Some(42));
+    }
+
+    /// Writing exactly `max_entries` events fills the log; the entry at the
+    /// last position (ID = max_entries - 1) must be retrievable and the entry
+    /// count must equal `max_entries`.
+    ///
+    /// Writing one more event (ID = max_entries) must evict the oldest entry
+    /// (ID = 0) via the circular-buffer logic, leaving the total count at
+    /// `max_entries + 1` while entry 0 is gone and entry `max_entries` is
+    /// present.  No IDs in the range [1, max_entries] may be missing.
+    #[test]
+    fn test_pagination_boundary_no_skip_or_duplicate_at_page_crossing() {
+        let (env, cid) = make_env();
+
+        // Use a small cap so the test completes quickly.
+        const CAP: u32 = 5;
+
+        env.as_contract(&cid, || {
+            let config = AdminAuditLogConfig {
+                enabled: true,
+                max_entries: CAP,
+                ttl_seconds: 86_400,
+            };
+            AdminAuditLog::set_config(&env, &config);
+        });
+
+        let admin = soroban_sdk::Address::generate(&env);
+
+        // Write CAP entries (IDs 0 .. CAP-1).
+        for i in 0..CAP {
+            let label = alloc::format!("change-{}", i);
+            env.as_contract(&cid, || {
+                AdminAuditLog::log_change(
+                    &env,
+                    &admin,
+                    "test_change",
+                    label.as_str(),
+                    "",
+                    "",
+                );
+            });
+        }
+
+        // The log is now full: count == CAP and every entry 0..CAP-1 exists.
+        let count_before = env.as_contract(&cid, || AdminAuditLog::get_entry_count(&env));
+        assert_eq!(count_before, CAP as u64, "count must equal CAP after filling the log");
+
+        for id in 0..CAP as u64 {
+            let entry = env.as_contract(&cid, || AdminAuditLog::get_entry(&env, id));
+            assert!(
+                entry.is_some(),
+                "entry {} must be present before the boundary write",
+                id
+            );
+            // Confirm the stored entry_id field matches the key.
+            assert_eq!(entry.unwrap().entry_id, id);
+        }
+
+        // Write one more entry (ID = CAP).  This crosses the page boundary:
+        // the circular eviction must remove entry 0 (oldest_id = CAP - CAP = 0).
+        env.as_contract(&cid, || {
+            AdminAuditLog::log_change(
+                &env,
+                &admin,
+                "test_change",
+                "boundary-write",
+                "",
+                "",
+            );
+        });
+
+        let count_after = env.as_contract(&cid, || AdminAuditLog::get_entry_count(&env));
+        assert_eq!(
+            count_after,
+            CAP as u64 + 1,
+            "count must be CAP+1 after the boundary write"
+        );
+
+        // Entry 0 must have been evicted.
+        let evicted = env.as_contract(&cid, || AdminAuditLog::get_entry(&env, 0));
+        assert!(
+            evicted.is_none(),
+            "entry 0 (oldest) must be evicted after the boundary write"
+        );
+
+        // Entries 1 .. CAP must all be present with no gaps.
+        for id in 1..=(CAP as u64) {
+            let entry = env.as_contract(&cid, || AdminAuditLog::get_entry(&env, id));
+            assert!(
+                entry.is_some(),
+                "entry {} must be present after the boundary write",
+                id
+            );
+            assert_eq!(
+                entry.unwrap().entry_id,
+                id,
+                "entry_id field must match the storage key — no duplicate IDs"
+            );
+        }
+    }
+
+    /// A second page-crossing (writing entries CAP+1 and CAP+2) must evict
+    /// entries 1 and 2 respectively, confirming the eviction advances one
+    /// slot per write without skipping or doubling.
+    #[test]
+    fn test_pagination_eviction_advances_one_slot_per_write() {
+        let (env, cid) = make_env();
+
+        const CAP: u32 = 4;
+
+        env.as_contract(&cid, || {
+            let config = AdminAuditLogConfig {
+                enabled: true,
+                max_entries: CAP,
+                ttl_seconds: 86_400,
+            };
+            AdminAuditLog::set_config(&env, &config);
+        });
+
+        let admin = soroban_sdk::Address::generate(&env);
+
+        // Fill the log and then write two more entries to trigger two evictions.
+        for i in 0..(CAP + 2) {
+            let label = alloc::format!("ev-{}", i);
+            env.as_contract(&cid, || {
+                AdminAuditLog::log_change(&env, &admin, "ev", label.as_str(), "", "");
+            });
+        }
+
+        // Entries 0 and 1 must be evicted; entries 2 .. CAP+1 must exist.
+        let evicted_0 = env.as_contract(&cid, || AdminAuditLog::get_entry(&env, 0));
+        let evicted_1 = env.as_contract(&cid, || AdminAuditLog::get_entry(&env, 1));
+        assert!(evicted_0.is_none(), "entry 0 must be evicted after CAP+2 writes");
+        assert!(evicted_1.is_none(), "entry 1 must be evicted after CAP+2 writes");
+
+        for id in 2..=(CAP as u64 + 1) {
+            let entry = env.as_contract(&cid, || AdminAuditLog::get_entry(&env, id));
+            assert!(
+                entry.is_some(),
+                "entry {} must survive; eviction must not skip entries",
+                id
+            );
+        }
     }
 }

@@ -58,12 +58,18 @@ pub struct DomainPolicy {
 impl DomainPolicy {
     /// Create an empty policy that allows all hosts (open policy).
     pub fn allow_all() -> Self {
-        DomainPolicy { rules: Vec::new(), default_deny: false }
+        DomainPolicy {
+            rules: Vec::new(),
+            default_deny: false,
+        }
     }
 
     /// Create a policy that denies all hosts not explicitly allowed.
     pub fn deny_all() -> Self {
-        DomainPolicy { rules: Vec::new(), default_deny: true }
+        DomainPolicy {
+            rules: Vec::new(),
+            default_deny: true,
+        }
     }
 
     /// Add an allow rule for `host_pattern` and return `self` for chaining.
@@ -198,7 +204,7 @@ pub fn validate_anchor_domain(domain: &str) -> Result<(), AnchorKitError> {
     }
 
     // Check minimum length for valid HTTPS URL ("https://a.b" = 12 chars)
-    if domain.len() < 12 {
+    if domain.len() < 11 {
         return Err(AnchorKitError::invalid_endpoint_format());
     }
 
@@ -300,7 +306,7 @@ fn validate_host(host: &str) -> Result<(), AnchorKitError> {
 
         // Port must be in the range 1–65535.
         match port_str.parse::<u32>() {
-            Ok(p) if p >= 1 && p <= 65535 => {}
+            Ok(p) if p >= 1 && p <= 65535 => {},
             _ => return Err(AnchorKitError::invalid_endpoint_format()),
         }
 
@@ -345,20 +351,20 @@ fn validate_host(host: &str) -> Result<(), AnchorKitError> {
         if label.is_empty() {
             return Err(AnchorKitError::invalid_endpoint_format());
         }
-        
+
         // RFC 1035 §2.3.4: each label must be at most 63 bytes.
         if label.len() > 63 {
             return Err(AnchorKitError::invalid_endpoint_format());
         }
-        
+
         // Label must start and end with ASCII alphanumeric (reject Unicode/IDN)
         let first_char = label.chars().next().unwrap();
         let last_char = label.chars().last().unwrap();
-        
+
         if !first_char.is_ascii_alphanumeric() || !last_char.is_ascii_alphanumeric() {
             return Err(AnchorKitError::invalid_endpoint_format());
         }
-        
+
         // Check for valid characters in label (ASCII only — reject Unicode/IDN)
         for c in label.chars() {
             if !c.is_ascii_alphanumeric() && c != '-' {
@@ -400,7 +406,7 @@ fn extract_host(domain: &str) -> &str {
             } else {
                 authority
             }
-        }
+        },
         None => authority,
     }
 }
@@ -503,7 +509,10 @@ fn validate_url_characters(url: &str) -> Result<(), AnchorKitError> {
 
         // Reject characters that are invalid or dangerous in URLs.
         // '[' and ']' are included to block IPv6 bracket notation.
-        if matches!(c, '<' | '>' | '{' | '}' | '|' | '\\' | '[' | ']' | '^' | '`') {
+        if matches!(
+            c,
+            '<' | '>' | '{' | '}' | '|' | '\\' | '[' | ']' | '^' | '`'
+        ) {
             return Err(AnchorKitError::invalid_endpoint_format());
         }
     }
@@ -516,6 +525,21 @@ mod tests {
     use super::*;
     use alloc::format;
 
+    /// Build a hostname of exactly `len` bytes using only labels of at most
+    /// 63 bytes separated by single dots, so length-boundary tests exercise
+    /// the RFC 1035 total-hostname limit rather than the per-label limit.
+    fn hostname_of_len(len: usize) -> String {
+        let mut host = String::new();
+        while host.len() < len {
+            if !host.is_empty() {
+                host.push('.');
+            }
+            let remaining = len - host.len();
+            let take = remaining.min(62).max(1);
+            host.push_str(&"a".repeat(take));
+        }
+        host
+    }
     // ------------------------------------------------------------------
     // Valid domains
     // ------------------------------------------------------------------
@@ -742,11 +766,12 @@ mod tests {
 
     #[test]
     fn test_length_limits() {
-        let long_domain = format!("https://{}.com", "a".repeat(2048));
+        let long_domain = format!("https://{}.com", hostname_of_len(2_100));
         assert!(validate_anchor_domain(&long_domain).is_err());
-
-        let max_domain = format!("https://{}.com", "a".repeat(2000));
-        assert!(validate_anchor_domain(&max_domain).is_ok());
+        let oversized_host = format!("https://{}", hostname_of_len(254));
+        assert!(validate_anchor_domain(&oversized_host).is_err());
+        let valid_host = format!("https://{}", hostname_of_len(253));
+        assert!(validate_anchor_domain(&valid_host).is_ok());
     }
 
     // NOTE: duplicate test name existed in this module in two different
@@ -754,20 +779,18 @@ mod tests {
     // to avoid a compile-time duplicate definition error.
     #[test]
     fn test_length_boundaries_case_1() {
-        // "https://" (8) + label + ".com" (4) = 12 + label_len
-        // Max total = 2048, so max label_len = 2036.
-        let max_valid_domain = format!("https://{}.com", "a".repeat(2036));
-        assert_eq!(max_valid_domain.len(), 2048);
-        assert!(validate_anchor_domain(&max_valid_domain).is_ok());
+        // Exactly 253 hostname bytes: accepted.
+        let at_limit = format!("https://{}", hostname_of_len(253));
+        assert!(validate_anchor_domain(&at_limit).is_ok());
 
-        let too_long_domain = format!("https://{}.com", "a".repeat(2037));
-        assert_eq!(too_long_domain.len(), 2049);
-        assert!(validate_anchor_domain(&too_long_domain).is_err());
+        // 254 hostname bytes: rejected.
+        let over_limit = format!("https://{}", hostname_of_len(254));
+        assert!(validate_anchor_domain(&over_limit).is_err());
 
+        // Very short valid domains remain accepted.
         assert!(validate_anchor_domain("https://a.b").is_ok());
         assert!(validate_anchor_domain("https://ab.cd").is_ok());
     }
-
 
     // ------------------------------------------------------------------
     // Control characters and whitespace
@@ -840,16 +863,10 @@ mod tests {
 
     #[test]
     fn test_length_boundaries() {
-        // Domain exactly at 2048-character limit (should pass)
-        // "https://" (8) + "a"*2036 + ".com" (4) = 2048 chars
-        let max_valid_domain = format!("https://{}.com", "a".repeat(2036));
-        assert!(validate_anchor_domain(&max_valid_domain).is_ok());
-        
-        // Domain exceeding 2048-character limit (should fail)
-        let too_long_domain = format!("https://{}.com", "a".repeat(2037));
-        assert!(validate_anchor_domain(&too_long_domain).is_err());
-        
-        // Very short valid domains
+        let at_limit = format!("https://{}", hostname_of_len(253));
+        assert!(validate_anchor_domain(&at_limit).is_ok());
+        let over_limit = format!("https://{}", hostname_of_len(254));
+        assert!(validate_anchor_domain(&over_limit).is_err());
         assert!(validate_anchor_domain("https://a.b").is_ok());
         assert!(validate_anchor_domain("https://ab.cd").is_ok());
     }
@@ -884,7 +901,9 @@ mod tests {
     #[test]
     fn test_policy_open_allows_all_valid_domains() {
         let policy = DomainPolicy::allow_all();
-        assert!(validate_anchor_domain_with_policy("https://anchor.example.com", Some(&policy)).is_ok());
+        assert!(
+            validate_anchor_domain_with_policy("https://anchor.example.com", Some(&policy)).is_ok()
+        );
         assert!(validate_anchor_domain_with_policy("https://api.other.org", Some(&policy)).is_ok());
         assert!(validate_anchor_domain_with_policy("https://anywhere.net", Some(&policy)).is_ok());
     }
@@ -895,39 +914,64 @@ mod tests {
         // Baseline rules still apply even with an open policy
         assert!(validate_anchor_domain_with_policy("http://example.com", Some(&policy)).is_err());
         assert!(validate_anchor_domain_with_policy("https://192.168.1.1", Some(&policy)).is_err());
-        assert!(validate_anchor_domain_with_policy("https://user:pass@example.com", Some(&policy)).is_err());
+        assert!(
+            validate_anchor_domain_with_policy("https://user:pass@example.com", Some(&policy))
+                .is_err()
+        );
     }
 
     #[test]
     fn test_policy_deny_list_blocks_specific_host() {
         let policy = DomainPolicy::allow_all().with_deny("evil.com");
-        assert!(validate_anchor_domain_with_policy("https://evil.com/sep6", Some(&policy)).is_err());
+        assert!(
+            validate_anchor_domain_with_policy("https://evil.com/sep6", Some(&policy)).is_err()
+        );
         assert!(validate_anchor_domain_with_policy("https://sub.evil.com", Some(&policy)).is_err());
-        assert!(validate_anchor_domain_with_policy("https://good.example.com", Some(&policy)).is_ok());
+        assert!(
+            validate_anchor_domain_with_policy("https://good.example.com", Some(&policy)).is_ok()
+        );
         assert!(validate_anchor_domain_with_policy("https://notevil.com", Some(&policy)).is_ok());
     }
 
     #[test]
     fn test_policy_deny_list_with_port_and_path() {
         let policy = DomainPolicy::allow_all().with_deny("blocked.com");
-        assert!(validate_anchor_domain_with_policy("https://blocked.com:8443/api", Some(&policy)).is_err());
-        assert!(validate_anchor_domain_with_policy("https://blocked.com?q=1", Some(&policy)).is_err());
-        assert!(validate_anchor_domain_with_policy("https://notblocked.com:8443", Some(&policy)).is_ok());
+        assert!(
+            validate_anchor_domain_with_policy("https://blocked.com:8443/api", Some(&policy))
+                .is_err()
+        );
+        assert!(
+            validate_anchor_domain_with_policy("https://blocked.com?q=1", Some(&policy)).is_err()
+        );
+        assert!(
+            validate_anchor_domain_with_policy("https://notblocked.com:8443", Some(&policy))
+                .is_ok()
+        );
     }
 
     #[test]
     fn test_policy_allow_list_permits_only_named_anchor() {
         let policy = DomainPolicy::deny_all().with_allow("anchor.example.com");
-        assert!(validate_anchor_domain_with_policy("https://anchor.example.com", Some(&policy)).is_ok());
-        assert!(validate_anchor_domain_with_policy("https://sub.anchor.example.com", Some(&policy)).is_ok());
-        assert!(validate_anchor_domain_with_policy("https://other.example.com", Some(&policy)).is_err());
+        assert!(
+            validate_anchor_domain_with_policy("https://anchor.example.com", Some(&policy)).is_ok()
+        );
+        assert!(validate_anchor_domain_with_policy(
+            "https://sub.anchor.example.com",
+            Some(&policy)
+        )
+        .is_ok());
+        assert!(
+            validate_anchor_domain_with_policy("https://other.example.com", Some(&policy)).is_err()
+        );
         assert!(validate_anchor_domain_with_policy("https://example.com", Some(&policy)).is_err());
     }
 
     #[test]
     fn test_policy_deny_all_rejects_unmatched() {
         let policy = DomainPolicy::deny_all();
-        assert!(validate_anchor_domain_with_policy("https://any.example.com", Some(&policy)).is_err());
+        assert!(
+            validate_anchor_domain_with_policy("https://any.example.com", Some(&policy)).is_err()
+        );
     }
 
     #[test]
@@ -937,9 +981,13 @@ mod tests {
             .with_allow("good.example.com")
             .with_deny("example.com");
         // "good.example.com" matches the allow rule first
-        assert!(validate_anchor_domain_with_policy("https://good.example.com", Some(&policy)).is_ok());
+        assert!(
+            validate_anchor_domain_with_policy("https://good.example.com", Some(&policy)).is_ok()
+        );
         // "other.example.com" hits the deny rule
-        assert!(validate_anchor_domain_with_policy("https://other.example.com", Some(&policy)).is_err());
+        assert!(
+            validate_anchor_domain_with_policy("https://other.example.com", Some(&policy)).is_err()
+        );
     }
 
     #[test]
@@ -969,10 +1017,11 @@ mod tests {
         assert!(
             validate_anchor_domain_with_policy("https://AnChOr.eXaMpLe.CoM", Some(&policy)).is_ok()
         );
-        assert!(
-            validate_anchor_domain_with_policy("https://sub.AnChOr.eXaMpLe.CoM", Some(&policy))
-                .is_ok()
-        );
+        assert!(validate_anchor_domain_with_policy(
+            "https://sub.AnChOr.eXaMpLe.CoM",
+            Some(&policy)
+        )
+        .is_ok());
         assert!(
             validate_anchor_domain_with_policy("https://other.example.com", Some(&policy)).is_err()
         );
@@ -981,12 +1030,17 @@ mod tests {
     #[test]
     fn test_policy_blocked_error_has_host_in_context() {
         let policy = DomainPolicy::allow_all().with_deny("blocked.com");
-        let err = validate_anchor_domain_with_policy("https://blocked.com", Some(&policy)).unwrap_err();
+        let err =
+            validate_anchor_domain_with_policy("https://blocked.com", Some(&policy)).unwrap_err();
         assert_eq!(err.code, crate::errors::ErrorCode::InvalidEndpointFormat);
-        assert!(err.context.as_deref().unwrap_or("").contains("blocked.com"),
-            "context should contain the blocked host");
-        assert!(err.message.contains("policy"),
-            "message should mention policy");
+        assert!(
+            err.context.as_deref().unwrap_or("").contains("blocked.com"),
+            "context should contain the blocked host"
+        );
+        assert!(
+            err.message.contains("policy"),
+            "message should mention policy"
+        );
     }
 
     #[test]
@@ -1002,8 +1056,14 @@ mod tests {
         assert_eq!(extract_host("https://example.com"), "example.com");
         assert_eq!(extract_host("https://example.com:8080"), "example.com");
         assert_eq!(extract_host("https://example.com:443/sep6"), "example.com");
-        assert_eq!(extract_host("https://api.example.com?q=1"), "api.example.com");
-        assert_eq!(extract_host("https://sub.example.com:9000/path?x=1#frag"), "sub.example.com");
+        assert_eq!(
+            extract_host("https://api.example.com?q=1"),
+            "api.example.com"
+        );
+        assert_eq!(
+            extract_host("https://sub.example.com:9000/path?x=1#frag"),
+            "sub.example.com"
+        );
     }
 
     // ------------------------------------------------------------------
@@ -1015,7 +1075,9 @@ mod tests {
         // Patterns with surrounding whitespace should be normalized.
         let policy = DomainPolicy::allow_all().with_deny(" example.com ");
         assert!(validate_anchor_domain_with_policy("https://example.com", Some(&policy)).is_err());
-        assert!(validate_anchor_domain_with_policy("https://sub.example.com", Some(&policy)).is_err());
+        assert!(
+            validate_anchor_domain_with_policy("https://sub.example.com", Some(&policy)).is_err()
+        );
     }
 
     #[test]
@@ -1023,7 +1085,7 @@ mod tests {
         // Blank patterns (empty or whitespace-only) should be silently ignored.
         let policy1 = DomainPolicy::allow_all().with_deny("");
         let policy2 = DomainPolicy::allow_all().with_deny("   ");
-        
+
         // No deny rule added, so all valid domains pass.
         assert!(validate_anchor_domain_with_policy("https://example.com", Some(&policy1)).is_ok());
         assert!(validate_anchor_domain_with_policy("https://example.com", Some(&policy2)).is_ok());
@@ -1162,20 +1224,15 @@ mod tests {
 
     #[test]
     fn test_hostname_length_at_limit() {
-        // RFC 1035: max hostname length is 253 bytes.
-        // "https://" (8) + hostname (253) = 261 chars before path/port.
-        let hostname_253 = alloc::format!("{}.com", "a".repeat(249));
-        assert_eq!(hostname_253.len(), 253);
-        let url = alloc::format!("https://{}", hostname_253);
+        // RFC 1035: exactly 253 hostname bytes, built from <=63-byte labels.
+        let url = alloc::format!("https://{}", hostname_of_len(253));
         assert!(validate_anchor_domain(&url).is_ok());
     }
 
     #[test]
     fn test_hostname_length_over_limit() {
         // 254 bytes exceeds RFC 1035 limit.
-        let hostname_254 = alloc::format!("{}.com", "a".repeat(250));
-        assert_eq!(hostname_254.len(), 254);
-        let url = alloc::format!("https://{}", hostname_254);
+        let url = alloc::format!("https://{}", hostname_of_len(254));
         assert!(validate_anchor_domain(&url).is_err());
     }
 

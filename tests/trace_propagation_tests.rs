@@ -63,7 +63,7 @@ mod trace_propagation_tests {
         let anchor_span = request.child("anchor:initiate-deposit");
         let mut jitter = MockJitterSource::new(vec![0]);
         let anchor_result = retry_with_backoff_traced(
-            &RetryConfig::new(3, 0, 0, 1),
+            &RetryConfig::new(3, 0, 0, 1).unwrap(),
             &anchor_span,
             |attempt, trace| {
                 observed.borrow_mut().push(Observed {
@@ -213,7 +213,7 @@ mod trace_propagation_tests {
         let seen: RefCell<Vec<String>> = RefCell::new(Vec::new());
 
         let result: Result<(), &str> = retry_with_backoff_traced(
-            &RetryConfig::new(5, 0, 0, 1),
+            &RetryConfig::new(5, 0, 0, 1).unwrap(),
             &request,
             |_attempt, trace| {
                 seen.borrow_mut().push(trace.trace_id().into());
@@ -234,7 +234,7 @@ mod trace_propagation_tests {
     /// tracing must not alter retry behaviour.
     #[test]
     fn tracing_does_not_change_retry_timing() {
-        let config = RetryConfig::new(4, 100, 10_000, 2);
+        let config = RetryConfig::new(4, 100, 10_000, 2).unwrap();
         let request = TraceContext::root_from_seed("timing");
 
         let mut untraced_delays: Vec<u64> = Vec::new();
@@ -517,7 +517,7 @@ mod trace_propagation_tests {
         let request = TraceContext::root_from_seed("monitor-failure");
         let mut monitor = StreamingTransactionMonitor::new(6, 0)
             .with_trace(&request)
-            .with_retry(RetryConfig::new(2, 0, 0, 1));
+            .with_retry(RetryConfig::new(2, 0, 0, 1).unwrap());
         let seen: RefCell<Vec<String>> = RefCell::new(Vec::new());
         let mut failed = false;
 

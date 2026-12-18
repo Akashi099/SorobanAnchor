@@ -83,15 +83,40 @@ pub fn normalize_url(url: &str) -> Result<String, AnchorKitError> {
     // Determine the default port for this scheme so we can strip it.
     let default_port: Option<u16> = match scheme_lower.as_str() {
         "https" => Some(443),
-        "http"  => Some(80),
-        _       => None,
+        "http" => Some(80),
+        _ => None,
     };
 
     // Find where the authority ends (first '/', '?', '#' after the scheme).
-    let (authority_raw, rest) = match after_scheme.find(|c: char| c == '/' || c == '?' || c == '#') {
+    let (authority_raw, rest) = match after_scheme.find(|c: char| c == '/' || c == '?' || c == '#')
+    {
         Some(pos) => (&after_scheme[..pos], &after_scheme[pos..]),
-        None      => (after_scheme, ""),
+        None => (after_scheme, ""),
     };
+
+    // Malformed authorities are rejected before normalization output is
+    // produced: embedded userinfo and invalid ports can never be endpoints.
+    if authority_raw.contains('@') {
+        return Err(AnchorKitError::invalid_endpoint_format());
+    }
+    if !authority_raw.starts_with('[') {
+        let colon_count = authority_raw.matches(':').count();
+        if colon_count > 1 {
+            return Err(AnchorKitError::invalid_endpoint_format());
+        }
+        if colon_count == 1 {
+            let port_str = authority_raw.rsplit(':').next().unwrap_or("");
+            let port_ok = !port_str.is_empty()
+                && port_str.chars().all(|c| c.is_ascii_digit())
+                && port_str
+                    .parse::<u32>()
+                    .map(|p| (1..=65535).contains(&p))
+                    .unwrap_or(false);
+            if !port_ok {
+                return Err(AnchorKitError::invalid_endpoint_format());
+            }
+        }
+    }
 
     // Lowercase the authority (host + optional port).
     let authority_lower: String = authority_raw.to_ascii_lowercase();
@@ -121,7 +146,12 @@ pub fn normalize_url(url: &str) -> Result<String, AnchorKitError> {
     // Strip a bare trailing slash — only when `rest == "/"` with nothing after.
     let rest_normalised = if rest == "/" { "" } else { rest };
 
-    Ok(alloc::format!("{}://{}{}", scheme_lower, authority_normalised, rest_normalised))
+    Ok(alloc::format!(
+        "{}://{}{}",
+        scheme_lower,
+        authority_normalised,
+        rest_normalised
+    ))
 }
 
 /// Extract only the hostname (without port) from a URL.
@@ -145,7 +175,7 @@ pub fn extract_hostname(url: &str) -> Option<String> {
     let after_scheme = &url[sep + 3..];
     let authority = match after_scheme.find(|c: char| c == '/' || c == '?' || c == '#') {
         Some(pos) => &after_scheme[..pos],
-        None      => after_scheme,
+        None => after_scheme,
     };
     if authority.is_empty() {
         return None;
@@ -280,8 +310,8 @@ impl UrlFilterPolicy {
     /// message when the URL is blocked or not on the allowlist.
     pub fn check(&self, url: &str) -> Result<(), AnchorKitError> {
         let normalized = normalize_url(url)?;
-        let hostname = extract_hostname(&normalized)
-            .ok_or_else(AnchorKitError::invalid_endpoint_format)?;
+        let hostname =
+            extract_hostname(&normalized).ok_or_else(AnchorKitError::invalid_endpoint_format)?;
 
         // 1. Blocklist check — explicit rejection takes precedence.
         for entry in &self.blocklist {
@@ -341,10 +371,25 @@ impl UrlFilterPolicy {
 /// let blocked = normalize_and_validate("https://evil.example.org/sep6", &policy);
 /// assert!(blocked.is_err());
 /// ```
-pub fn normalize_and_validate(url: &str, policy: &UrlFilterPolicy) -> Result<String, AnchorKitError> {
+pub fn normalize_and_validate(
+    url: &str,
+    policy: &UrlFilterPolicy,
+) -> Result<String, AnchorKitError> {
     let normalized = normalize_url(url)?;
-    // Re-use the existing structural validator on the already-normalized URL.
-    crate::domain_validator::validate_anchor_domain(&normalized)?;
+    // Structural validation targets the URL's origin (scheme + authority),
+    // not the full endpoint path, so endpoint URLs with non-root paths remain
+    // valid while host, port, userinfo, and scheme rules are still enforced.
+    let after_scheme = normalized
+        .strip_prefix("https://")
+        .ok_or_else(AnchorKitError::invalid_endpoint_format)?;
+    let authority = match after_scheme.find(|c: char| c == '/' || c == '?' || c == '#') {
+        Some(pos) => &after_scheme[..pos],
+        None => after_scheme,
+    };
+    if authority.is_empty() {
+        return Err(AnchorKitError::invalid_endpoint_format());
+    }
+    crate::domain_validator::validate_anchor_domain(&alloc::format!("https://{}", authority))?;
     // Apply filter policy.
     policy.check(&normalized)?;
     Ok(normalized)
@@ -460,11 +505,10 @@ mod tests {
         // A non-numeric port cannot be stripped or normalized; normalize_url
         // must reject it rather than silently forwarding garbage to the caller.
         let result = normalize_url("https://example.com:notaport");
-        assert!(result.is_err(), "non-numeric port must be rejected by normalize_url");
-        assert_eq!(
-            result.unwrap_err().code,
-            crate::errors::ErrorCode::InvalidEndpointFormat,
-        );
+        assert!(matches!(
+            result,
+            Err(ref e) if matches!(e.code, crate::errors::ErrorCode::InvalidEndpointFormat)
+        ));
     }
 
     #[test]

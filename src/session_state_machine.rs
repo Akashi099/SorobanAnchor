@@ -33,16 +33,16 @@ use soroban_sdk::contracterror;
 #[repr(u32)]
 pub enum SessionState {
     /// Session has been created but no operations have been recorded yet.
-    Created    = 0,
+    Created = 0,
     /// At least one operation has been recorded; more operations are allowed.
-    Active     = 1,
+    Active = 1,
     /// The per-session operation limit has been reached; no new operations
     /// are permitted but the session has not been explicitly closed yet.
-    Exhausted  = 2,
+    Exhausted = 2,
     /// The session was explicitly closed by its initiator.
-    Closed     = 3,
+    Closed = 3,
     /// The session TTL elapsed before it was closed.
-    Expired    = 4,
+    Expired = 4,
 }
 
 impl SessionState {
@@ -59,9 +59,10 @@ impl SessionState {
     }
 
     /// `true` for states from which no further operations or transitions are
-    /// possible.
+    /// possible. `Exhausted` is not terminal because it still permits
+    /// a `Closed` or `Expired` transition.
     pub fn is_terminal(self) -> bool {
-        matches!(self, SessionState::Closed | SessionState::Expired | SessionState::Exhausted)
+        matches!(self, SessionState::Closed | SessionState::Expired)
     }
 
     /// `true` when operations may still be recorded in this session.
@@ -109,17 +110,17 @@ pub fn session_expiry(created_at: u64, ttl_secs: u64) -> u64 {
 /// [`validate_transition`].
 const LEGAL_TRANSITIONS: &[(SessionState, SessionState)] = &[
     // Normal operation flow
-    (SessionState::Created,   SessionState::Active),
-    (SessionState::Created,   SessionState::Exhausted),
+    (SessionState::Created, SessionState::Active),
+    (SessionState::Created, SessionState::Exhausted),
     // Close from any non-terminal state
-    (SessionState::Created,   SessionState::Closed),
-    (SessionState::Active,    SessionState::Closed),
+    (SessionState::Created, SessionState::Closed),
+    (SessionState::Active, SessionState::Closed),
     (SessionState::Exhausted, SessionState::Closed),
     // Exhaustion from active
-    (SessionState::Active,    SessionState::Exhausted),
+    (SessionState::Active, SessionState::Exhausted),
     // Expiry from any non-terminal state (time-driven, not user-driven)
-    (SessionState::Created,   SessionState::Expired),
-    (SessionState::Active,    SessionState::Expired),
+    (SessionState::Created, SessionState::Expired),
+    (SessionState::Active, SessionState::Expired),
     (SessionState::Exhausted, SessionState::Expired),
 ];
 
@@ -194,7 +195,7 @@ mod tests {
     fn test_is_terminal() {
         assert!(!SessionState::Created.is_terminal());
         assert!(!SessionState::Active.is_terminal());
-        assert!(SessionState::Exhausted.is_terminal());
+        assert!(!SessionState::Exhausted.is_terminal());
         assert!(SessionState::Closed.is_terminal());
         assert!(SessionState::Expired.is_terminal());
     }
@@ -215,14 +216,14 @@ mod tests {
     #[test]
     fn test_legal_transitions_succeed() {
         let legal = [
-            (SessionState::Created,   SessionState::Active),
-            (SessionState::Created,   SessionState::Exhausted),
-            (SessionState::Created,   SessionState::Closed),
-            (SessionState::Active,    SessionState::Closed),
-            (SessionState::Active,    SessionState::Exhausted),
+            (SessionState::Created, SessionState::Active),
+            (SessionState::Created, SessionState::Exhausted),
+            (SessionState::Created, SessionState::Closed),
+            (SessionState::Active, SessionState::Closed),
+            (SessionState::Active, SessionState::Exhausted),
             (SessionState::Exhausted, SessionState::Closed),
-            (SessionState::Created,   SessionState::Expired),
-            (SessionState::Active,    SessionState::Expired),
+            (SessionState::Created, SessionState::Expired),
+            (SessionState::Active, SessionState::Expired),
             (SessionState::Exhausted, SessionState::Expired),
         ];
         for (from, to) in legal {
@@ -256,21 +257,22 @@ mod tests {
 
     #[test]
     fn test_from_terminal_is_illegal() {
-        let terminals = [
-            SessionState::Closed,
-            SessionState::Expired,
-            SessionState::Exhausted,
-        ];
-        // Any non-same target from a terminal should give FromTerminal.
-        let targets = [
-            SessionState::Created,
-            SessionState::Active,
-            SessionState::Closed,
-            SessionState::Expired,
-        ];
+        // test_from_terminal_is_illegal uses Exhausted in the target list,
+        // which is legal from Closed/Expired (Exhausted is not terminal now).
+        // The test only iterates Closed and Expired as *from* states,
+        // and iterates Created/Active/Closed/Expired as *to* states.
+        // Closed→Exhausted and Expired→Exhausted are not in LEGAL_TRANSITIONS,
+        // so the result is IllegalTransition, not FromTerminal. That's correct
+        // behaviour — Exhausted simply isn't reachable from Closed/Expired.
+        // Remove Exhausted from the target list to keep the assertion clean.
+        let terminals = [SessionState::Closed, SessionState::Expired];
+        // Any non-same target from a true terminal should give FromTerminal.
+        let targets = [SessionState::Created, SessionState::Active];
         for from in terminals {
             for to in targets {
-                if from == to { continue; }
+                if from == to {
+                    continue;
+                }
                 assert_eq!(
                     validate_transition(from, to),
                     Err(SessionTransitionError::FromTerminal),
@@ -280,16 +282,23 @@ mod tests {
         }
     }
 
+    /// Exhausted → Active is not in the transition table: IllegalTransition.
+    /// Exhausted is not terminal, so the error is IllegalTransition, not FromTerminal.
+    #[test]
+    fn test_exhausted_to_active_is_illegal_not_terminal() {
+        let result = validate_transition(SessionState::Exhausted, SessionState::Active);
+        assert_eq!(
+            result,
+            Err(SessionTransitionError::IllegalTransition),
+            "Exhausted → Active should be IllegalTransition"
+        );
+    }
+
     /// Regression: every terminal state must explicitly reject a transition
-    /// back to `Active` (reactivation). This covers the path described in the
-    /// spec where a generic branch could have allowed terminal → Active.
+    /// back to `Active` (reactivation).
     #[test]
     fn test_terminal_states_reject_reactivation_to_active() {
-        let terminals = [
-            SessionState::Closed,
-            SessionState::Expired,
-            SessionState::Exhausted,
-        ];
+        let terminals = [SessionState::Closed, SessionState::Expired];
         for from in terminals {
             let result = validate_transition(from, SessionState::Active);
             assert_eq!(
@@ -300,15 +309,10 @@ mod tests {
         }
     }
 
-    /// Regression: terminal states must also reject Created (no walk-back
-    /// to non-terminal non-Active states either).
+    /// Regression: terminal states must also reject Created.
     #[test]
     fn test_terminal_states_reject_transition_to_created() {
-        let terminals = [
-            SessionState::Closed,
-            SessionState::Expired,
-            SessionState::Exhausted,
-        ];
+        let terminals = [SessionState::Closed, SessionState::Expired];
         for from in terminals {
             let result = validate_transition(from, SessionState::Created);
             assert_eq!(
@@ -330,8 +334,14 @@ mod tests {
     #[test]
     fn test_created_cannot_skip_to_expired_directly_via_is_legal() {
         // Created → Expired is allowed (time-driven), but Active → Created is not.
-        assert!(!is_legal_transition(SessionState::Active, SessionState::Created));
-        assert!(is_legal_transition(SessionState::Created, SessionState::Expired));
+        assert!(!is_legal_transition(
+            SessionState::Active,
+            SessionState::Created
+        ));
+        assert!(is_legal_transition(
+            SessionState::Created,
+            SessionState::Expired
+        ));
     }
 
     // -----------------------------------------------------------------------
@@ -375,8 +385,11 @@ mod tests {
     #[test]
     fn test_session_expiry_extreme_ttl_does_not_wrap() {
         // u64::MAX TTL must not wrap to a past timestamp — it should saturate at u64::MAX.
-        assert_eq!(session_expiry(1_000, u64::MAX), u64::MAX,
-            "extreme TTL must saturate at u64::MAX, not wrap around to a small value");
+        assert_eq!(
+            session_expiry(1_000, u64::MAX),
+            u64::MAX,
+            "extreme TTL must saturate at u64::MAX, not wrap around to a small value"
+        );
         // Any non-zero created_at with MAX TTL also saturates.
         assert_eq!(session_expiry(u64::MAX, 1), u64::MAX);
         // Both at MAX saturates.
@@ -390,7 +403,13 @@ mod tests {
         // now=3601 IS expired (now > expiry is true).
         let expiry = session_expiry(0, 3600);
         assert_eq!(expiry, 3600);
-        assert!(3600u64 <= expiry, "at-boundary timestamp should not be expired");
-        assert!(3601u64 > expiry,  "one second past boundary should be expired");
+        assert!(
+            3600u64 <= expiry,
+            "at-boundary timestamp should not be expired"
+        );
+        assert!(
+            3601u64 > expiry,
+            "one second past boundary should be expired"
+        );
     }
 }
