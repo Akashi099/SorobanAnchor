@@ -97,6 +97,102 @@ SHA, enabling:
 - `Performance has regressed. Old [X ns] New [Y ns]` — regression flagged.
 - `Performance has improved. Old [X ns] New [Y ns]` — improvement detected.
 
+For which results to trust and which runs you can compare, see the
+[Interpretation Guide](#interpretation-guide).
+
+## Interpretation Guide
+
+Read this section before you act on a benchmark result or quote one in a pull
+request.
+
+### What the suite measures
+
+Every group in `benches/load_benchmarks.rs` runs a simplified model of a hot
+path. The types and functions are defined in the benchmark file itself. The
+suite does not call the `anchorkit` crate, and `deterministic_hash` uses a
+byte-mixing function, not SHA-256. As a result:
+
+- A change under `src/` does not move these numbers. Only changes to
+  `benches/load_benchmarks.rs`, the Rust toolchain, or dependencies do.
+- The numbers say nothing about on-chain cost. For Soroban resource fees and
+  storage rent, see [gas-and-storage-costs.md](gas-and-storage-costs.md).
+
+### Reading a Criterion result
+
+The output below is illustrative. The numbers are not measurements.
+
+```text
+anchor_routing/50       time:   [1.2001 µs 1.2104 µs 1.2215 µs]
+                        thrpt:  [40.934 Melem/s 41.309 Melem/s 41.663 Melem/s]
+                 change:
+                        time:   [-0.9071% +0.3120% +1.4410%] (p = 0.62 > 0.05)
+                        No change in performance detected.
+```
+
+| Field | Meaning | How to use it |
+| --- | --- | --- |
+| `time` | Lower bound, estimate, and upper bound of a 95 % confidence interval for one iteration | Compare the middle value. The width of the interval is the noise for that run. |
+| `thrpt` | `time` converted using the group's `Throughput` annotation | Compare only for the same benchmark ID. Check the caveats below before you rely on it. |
+| `change` | Difference from the saved baseline, with a p-value | Criterion reports a change only when p < 0.05 and the interval lies outside its ±1 % noise threshold (Criterion defaults). |
+| `Found N outliers among 100 measurements` | Samples far from the rest | A high count usually means the machine was busy. Rerun before you read `change`. |
+
+### Signal and noise by benchmark
+
+| Benchmark IDs | What dominates the timing | How to read it |
+| --- | --- | --- |
+| `transaction_status_normalization/single_normalize`, `deterministic_hash/hash_32_bytes`, `attestation_verification/single_attestation_verification` | One operation of a few nanoseconds | Most sensitive to noise: a few percent is a fraction of a nanosecond. `single_normalize` always passes `"completed"`, so it is a best case; `batch_normalize_100` cycles through ten statuses and is more representative. |
+| `replay_detection/lookup_replay/*` | One `contains` call per iteration | Use `time`, not `thrpt`. The group declares `Throughput::Elements(set_size)` for a single lookup, so `thrpt` is inflated by the set size. |
+| `replay_detection/insert_new/*` | One insert, plus freeing the cloned set | Setup is excluded, but the routine owns the cloned set, so dropping it is timed. Compare only at the same set size; do not read it as pure insert cost. |
+| `metadata_cache_lookup/hit/*`, `metadata_cache_lookup/miss/*` | Building each key with `format!`, then a lookup | Sensitive to the allocator and platform. Measures string allocation as much as the lookup. |
+| `batch_attestor_registration/*` | Allocating a `HashMap` and cloning each attestor | Allocator-bound. Compare across runs on the same OS only. |
+| `rate_limit_check/*` | One integer comparison per element | Reflects loop overhead more than rate-limit logic. Low relevance on its own. |
+| `anchor_routing/*`, `quote_routing/*`, `batch_attestation/*`, `attestation_verification/batch_attestation_verification_100`, `transaction_status_normalization/batch_normalize_100` | A scan or loop over N elements | Best signal. Check how `time` grows across sizes: a change in growth rate matters more than a flat shift. |
+| `deterministic_hash/hash_1000_sequential` | 1,024 hashes (256 × 4) | Throughput is declared as 1,000 elements, so `thrpt` is about 2 % low. Compare `time`. |
+
+### When two results are comparable
+
+Compare two results only when all of the following match:
+
+- **Benchmark ID**: the same `group/function/parameter`. Throughput units differ
+  between groups, so do not compare one group's `Melem/s` with another's.
+- **Machine**: the same hardware, OS, and power state (on mains power, not
+  thermally throttled), with no other heavy work running.
+- **Toolchain and dependencies**: the same `rustc --version` output and the same
+  resolved dependency versions.
+- **Bench code**: if a pull request changes the function for a benchmark ID in
+  `benches/load_benchmarks.rs`, the old baseline for that ID is no longer
+  comparable. Say so in the pull request.
+
+Results from two different machines are not comparable. That includes two CI
+runs, because `ubuntu-latest` runners vary. Use the CI artifacts for trends
+over many runs, not for a single before-and-after comparison. The
+[Performance Baselines](#performance-baselines) table is a reference only:
+compare your own before and after runs, not your machine against the table.
+
+### Deciding whether a regression is real
+
+1. Save a baseline before the change with `make bench-save BASELINE=before`.
+2. Apply the change and run `make bench-compare BASELINE=before`, or
+   `./scripts/run_benchmarks.sh --compare before`. The script exits non-zero
+   when Criterion prints `Performance has regressed`. This is a local check
+   only and does not run in CI.
+3. Rerun the comparison. Treat the regression as real only when it
+   reproduces. For the few-nanosecond IDs above, also check that the
+   difference is larger than the spread between two runs without the change.
+4. Check the cause. If neither `benches/load_benchmarks.rs`, the toolchain, nor
+   dependencies changed, a flagged regression is noise.
+
+### Reporting results in a pull request
+
+When a pull request changes `benches/load_benchmarks.rs` or claims a
+performance effect, include in the pull request description:
+
+- The commands you ran and the baseline name.
+- The `rustc --version` output, and the CPU model and OS.
+- The `change` lines for each affected benchmark ID.
+
+Do not paste hostnames, usernames, or absolute local paths from your machine.
+
 ## Adding New Benchmarks
 
 When adding a new feature or changing a critical path:
