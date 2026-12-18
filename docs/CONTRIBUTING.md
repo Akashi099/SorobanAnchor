@@ -34,7 +34,7 @@ For security-sensitive changes (auth, crypto, HTTP, deployment), also complete
 the [Security Review Checklist](SECURITY_REVIEW_CHECKLIST.md).
 
 Copy this block to run the minimum local checks. Every command exists in this
-repository. Commands marked *optional* are not required for a PR.
+repository. Commands marked _optional_ are not required for a PR.
 
 ```bash
 make fmt-check                          # rustfmt check, no files changed
@@ -61,6 +61,7 @@ make check
 ```
 
 This runs:
+
 1. `cargo fmt --all -- --check` — Verify formatting
 2. `cargo clippy --all-targets --all-features -- -D warnings` — Lint checks
 3. `cargo test` — All tests
@@ -107,11 +108,13 @@ cargo build --release --target wasm32-unknown-unknown --no-default-features --fe
 ```
 
 **When to run:**
+
 - Before committing changes to core library code
 - After modifying feature gates or conditional compilation
 - When adding new dependencies
 
 **What it validates:**
+
 - Core library compiles without std feature
 - No accidental dependencies on std-only code
 - Feature gates are correctly configured
@@ -185,6 +188,7 @@ bash scripts/validate-docs.sh
 ```
 
 This script checks:
+
 - **Markdown lint** — heading hierarchy, code blocks, formatting via markdownlint-cli
 - **Broken internal links** — relative links between docs
 - **Heading consistency** — duplicate or malformed top-level headings
@@ -285,6 +289,51 @@ Notes:
 - `scripts/release-checklist.sh` compares the API snapshot with `scripts/diff_api_snapshot.sh`. See [api-contract-snapshots.md](api-contract-snapshots.md) for the snapshot workflow.
 - `scripts/generate_hash_vectors.sh` prints test vectors for you to paste into `tests/cross_platform_tests.rs`; it does not update the fixtures by itself.
 
+## Synthetic fixture safety
+
+Fixtures must contain synthetic data only. This applies to `test_snapshots/`,
+the `mock` module in [`src/mock.rs`](../src/mock.rs), sample files in
+[`configs/`](../configs/), examples, test literals, and examples in docs. A
+committed value stays in Git history even after a later commit removes it, so
+a real credential or identifier that reaches a fixture must be treated as
+leaked.
+
+| Value | Use | Never use |
+| --- | --- | --- |
+| Hosts and URLs | Subdomains of the reserved `example.com` domain, such as `https://anchor.example.com`, or the `MOCK_ANCHOR_URL` constant | Real anchor domains, internal hostnames, or public RPC and Horizon URLs in fixtures |
+| Stellar accounts and contract addresses | `Address::generate(&env)` in contract tests, or the `MOCK_ACCOUNT_ID` constant | An address copied from a wallet, a block explorer, or an account you control |
+| Signing keys | Keys generated at test time, such as `SigningKey::generate` in `tests/attestation_sig_tests.rs`, or a fixed byte-array seed when output must be deterministic | Any `S...` secret key, including testnet keys |
+| Passwords, tokens, and API keys | Short values that are clearly fake, such as `proxy-pw` or `sep10-jwt` in `tests/outbound_proxy_credentials_tests.rs` | Anything copied from a real service, environment, or `.env` file |
+| Transaction and quote IDs | Mock IDs such as `MOCK_TXN_ID` (`mock-txn-001`) | IDs from a real anchor or network |
+| Personal and KYC data | Obviously invented values, with any email address at `example.com` | Real names, email addresses, phone numbers, or documents |
+| File paths | Repository-relative paths | Absolute paths that include a local username or home directory |
+
+Live tests read their contract ID and admin secret from environment variables
+at run time. Never copy those values into a fixture, a config sample, or a
+test. See [live-smoke-tests.md](live-smoke-tests.md).
+
+Before you commit a fixture, scan the staged changes for secret keys, private
+key blocks, and local paths:
+
+```bash
+git diff --cached -U0 | grep -nE 'S[A-Z2-7]{55}|PRIVATE KEY|/Users/|/home/'
+```
+
+No output means none of these patterns appeared. This is a quick check, not a
+guarantee, so still read the fixture before you commit it.
+
+If a real credential was committed, rotate it at its source first, then clean
+up the repository. See
+[Hazard: repository history](proxy-and-credentials.md#hazard-repository-history).
+
+Related guides:
+
+- [Mock fixture catalog](mock/README.md): the shared synthetic constants.
+- [Local snapshot update workflow](snapshot-testing.md): how to review
+  regenerated snapshots.
+- [Audit log and provenance field sensitivity](audit-log-sensitive-fields.md):
+  fields that must stay out of records and examples.
+
 ## Roadmap and milestones
 
 The project roadmap is maintained in [ROADMAP.md](ROADMAP.md). It describes current milestone phases, planned work, and how to link issues to milestones.
@@ -333,22 +382,26 @@ page is the owner of its topic. Link to it rather than repeating its steps.
 ## Git Workflow
 
 1. **Create a feature branch:**
+
    ```bash
    git checkout -b feature/description-of-change
    ```
 
 2. **Make your changes** and commit regularly:
+
    ```bash
    git add .
    git commit -m "feat: description of change"
    ```
 
 3. **Run validation before pushing:**
+
    ```bash
    make check
    ```
 
 4. **Push to remote:**
+
    ```bash
    git push -u origin feature/description-of-change
    ```
@@ -359,7 +412,7 @@ page is the owner of its topic. Link to it rather than repeating its steps.
 
 Follow conventional commits:
 
-```
+```text
 <type>(<scope>): <subject>
 
 <body>
@@ -370,7 +423,8 @@ Follow conventional commits:
 Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `chore`
 
 Example:
-```
+
+```text
 feat(contract): add new attestation verification
 
 Implement Ed25519 signature verification for attestations

@@ -125,6 +125,57 @@ example, by masking a host-specific path) and keep the normalization narrowly
 scoped. Do not remove expected business fields from the snapshot to make it
 pass, and do not mask the entire snapshot.
 
+## Snapshot review etiquette
+
+A snapshot diff is evidence only when the author explains it and the reviewer
+reads it. This section sets out what each side provides in a pull request.
+
+### Author expectations
+
+- Commit each snapshot change with the code change that causes it. Do not
+  open a pull request that changes only snapshots without saying why.
+- Put a bulk regeneration, such as after a `soroban-sdk` upgrade, in its own
+  commit so that reviewers can read the code and the snapshots separately.
+- Restore any snapshot you did not mean to change before you push. Unrelated
+  churn hides the changes that matter.
+- In the **Testing** section of the
+  [pull request template](../.github/pull_request_template.md), record:
+  - each changed directory under `test_snapshots/`;
+  - the focused `cargo test` command that regenerated it;
+  - a one-line reason for each kind of changed field, such as a new auth
+    entry, a new argument, or a changed event value;
+  - that a second run of the same command produced no further diff.
+
+### Evidence by type of change
+
+| Type of change | Evidence the author gives | What the reviewer checks |
+| --- | --- | --- |
+| Intended behavior change | Reason for each changed field, and the focused command | Every changed field follows from the code change |
+| Dependency or SDK upgrade | The upgraded version, and a separate commit for the regeneration | No business field changes beyond what the upgrade explains |
+| New test | The new snapshot file listed | The content matches what the test asserts, and repeated runs are stable |
+| Removed or renamed test | The old snapshot deleted in the same pull request | No orphaned snapshot file remains |
+| Hand-edited fixture that tests read | Why it was edited, and the test that reads it | The test passes, and the edit is limited to the stated fields |
+
+### Reviewer expectations
+
+- Run `git diff --stat -- test_snapshots/` on the branch to see the scope,
+  then read each changed file. Do not approve based on line counts.
+- Ask for a reason for any changed field that the pull request does not
+  explain. If you cannot explain a change, request changes instead of
+  approving.
+- Treat a **removed** auth entry or contract call as a possible missing
+  authorization check. Confirm it is intended, and use the
+  [Security Review Checklist](SECURITY_REVIEW_CHECKLIST.md) for changes to
+  authentication or events.
+- Check that new values are synthetic: generated addresses from the test
+  environment, `example.com` hosts, and no local file paths, real accounts, or
+  credentials. The [mock fixture catalog](mock/README.md) shows the synthetic
+  values the repository already uses.
+- If the explanation is unclear, rerun the focused command locally and compare
+  the result with the committed files.
+- Keep comments specific: name the file and the field, and ask a question
+  rather than assume intent.
+
 ## Related documentation
 
 - [`docs/ONBOARDING.md`](ONBOARDING.md#test-layers) — where snapshot tests fit
@@ -132,3 +183,5 @@ pass, and do not mask the entire snapshot.
 - [`docs/SECURITY_REVIEW_CHECKLIST.md`](SECURITY_REVIEW_CHECKLIST.md) — the
   checklist asks reviewers to confirm snapshots changed when the on-chain
   event schema changed
+- [`docs/branch-pr-hygiene.md`](branch-pr-hygiene.md) — pull request workflow
+  and description conventions
