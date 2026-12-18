@@ -2171,4 +2171,98 @@ mod tests {
         assert_eq!(resp.min_amount, None);
         assert_eq!(resp.max_amount, Some(0));
     }
+
+    // ── Nested API error payload handling ─────────────────────────────────────
+    //
+    // Some anchors embed structured error details inside the `message` field of
+    // a transaction-status response (e.g. a JSON object describing a downstream
+    // failure). The normalisation layer must pass the raw `message` bytes through
+    // unchanged and must never panic regardless of message content. The top-level
+    // `status` field is derived exclusively from the `status` string; it must not
+    // be affected by whatever the `message` field contains.
+
+    /// A `message` containing a nested JSON object (typical anchor error payload)
+    /// must be passed through byte-for-byte. The top-level `status` must be
+    /// derived solely from the `status` field, not the message content.
+    #[test]
+    fn test_nested_json_error_payload_in_message_does_not_panic() {
+        let nested_json_message = r#"{"error":"downstream_failure","code":503,"details":{"reason":"timeout","retryable":true}}"#.to_string();
+        let raw = RawTransactionResponse {
+            transaction_id: "txn-nested-err".to_string(),
+            kind: Some("deposit".to_string()),
+            status: "error".to_string(),
+            amount_in: None,
+            amount_out: None,
+            amount_fee: None,
+            message: Some(nested_json_message.clone()),
+        };
+        let resp = fetch_transaction_status(raw).unwrap();
+        // Status is determined by the `status` field alone.
+        assert_eq!(resp.status, TransactionStatus::Error);
+        // The nested JSON message is passed through unchanged.
+        assert_eq!(resp.message.as_deref(), Some(nested_json_message.as_str()));
+    }
+
+    /// A `message` containing deeply nested braces and quotes must not panic
+    /// the normaliser. All top-level fields remain intact.
+    #[test]
+    fn test_deeply_nested_message_payload_preserved_verbatim() {
+        let deep_message =
+            r#"{"a":{"b":{"c":{"d":{"e":"leaf","status":"error"},"status":"pending"}}}}"#
+                .to_string();
+        let raw = RawTransactionResponse {
+            transaction_id: "txn-deep-nested".to_string(),
+            kind: Some("withdrawal".to_string()),
+            status: "pending_external".to_string(),
+            amount_in: Some(100),
+            amount_out: None,
+            amount_fee: None,
+            message: Some(deep_message.clone()),
+        };
+        let resp = fetch_transaction_status(raw).unwrap();
+        // The status key inside the nested message must not bleed into the
+        // top-level status — it must still reflect the raw `status` field.
+        assert_eq!(resp.status, TransactionStatus::PendingExternal);
+        assert_eq!(resp.kind, TransactionKind::Withdrawal);
+        assert_eq!(resp.message.as_deref(), Some(deep_message.as_str()));
+    }
+
+    /// A `message` containing Unicode, escaped characters, and embedded JSON
+    /// strings must be preserved and must not cause a panic.
+    #[test]
+    fn test_message_with_unicode_and_escaped_chars_preserved() {
+        let unicode_message = "错误: {\"code\": 400, \"msg\": \"débit refusé\"}".to_string();
+        let raw = RawTransactionResponse {
+            transaction_id: "txn-unicode-msg".to_string(),
+            kind: None,
+            status: "error".to_string(),
+            amount_in: None,
+            amount_out: None,
+            amount_fee: None,
+            message: Some(unicode_message.clone()),
+        };
+        let resp = fetch_transaction_status(raw).unwrap();
+        assert_eq!(resp.status, TransactionStatus::Error);
+        assert_eq!(resp.message.as_deref(), Some(unicode_message.as_str()));
+    }
+
+    /// `list_transactions` must pass nested JSON messages through unchanged
+    /// for every entry in the batch.
+    #[test]
+    fn test_list_transactions_nested_message_preserved() {
+        let nested = r#"{"error":"batch_failure","items":[{"id":1},{"id":2}]}"#.to_string();
+        let raw_list = vec![RawTransactionResponse {
+            transaction_id: "txn-batch-1".to_string(),
+            kind: Some("deposit".to_string()),
+            status: "error".to_string(),
+            amount_in: None,
+            amount_out: None,
+            amount_fee: None,
+            message: Some(nested.clone()),
+        }];
+        let results = list_transactions(raw_list);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].status, TransactionStatus::Error);
+        assert_eq!(results[0].message.as_deref(), Some(nested.as_str()));
+    }
 }

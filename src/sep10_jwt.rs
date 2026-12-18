@@ -1056,12 +1056,12 @@ mod tests {
             r#"{{"sub":"{}","iat":{},"exp":{},"iss":"{}"}}"#,
             large_sub, large_iat, large_exp, large_iss
         );
-        let header_b64  = URL_SAFE_NO_PAD.encode(header.as_bytes());
+        let header_b64 = URL_SAFE_NO_PAD.encode(header.as_bytes());
         let payload_b64 = URL_SAFE_NO_PAD.encode(payload.as_bytes());
         let signing_input = format!("{}.{}", header_b64, payload_b64);
-        let sig     = signing_key.sign(signing_input.as_bytes());
+        let sig = signing_key.sign(signing_input.as_bytes());
         let sig_b64 = URL_SAFE_NO_PAD.encode(sig.to_bytes());
-        let jwt     = format!("{}.{}", signing_input, sig_b64);
+        let jwt = format!("{}.{}", signing_input, sig_b64);
 
         // Sanity-check: the token must actually fit in the default MAX_JWT_LEN.
         assert!(
@@ -1100,13 +1100,13 @@ mod tests {
         // parse_json_exp uses checked_mul/checked_add and must return Err(()) here.
         let header = r#"{"alg":"EdDSA","typ":"JWT"}"#;
         let payload = r#"{"sub":"GABC","iat":1000,"exp":99999999999999999999,"iss":"https://anchor.example.com"}"#;
-        let header_b64  = URL_SAFE_NO_PAD.encode(header.as_bytes());
+        let header_b64 = URL_SAFE_NO_PAD.encode(header.as_bytes());
         let payload_b64 = URL_SAFE_NO_PAD.encode(payload.as_bytes());
         let signing_input = format!("{}.{}", header_b64, payload_b64);
-        let sig     = signing_key.sign(signing_input.as_bytes());
+        let sig = signing_key.sign(signing_input.as_bytes());
         let sig_b64 = URL_SAFE_NO_PAD.encode(sig.to_bytes());
-        let jwt     = format!("{}.{}", signing_input, sig_b64);
-        let token   = String::from_str(&env, &jwt);
+        let jwt = format!("{}.{}", signing_input, sig_b64);
+        let token = String::from_str(&env, &jwt);
 
         env.as_contract(&contract_id, || {
             assert!(
@@ -1141,6 +1141,148 @@ mod tests {
             assert!(
                 verify_sep10_jwt(&env, &token, &pk, None).is_err(),
                 "empty payload section must be rejected as malformed claims"
+            );
+        });
+    }
+
+    // ── Malformed header structure rejection ──────────────────────────────────
+    //
+    // JWT verification must reject tokens whose header is structurally invalid
+    // before signature or claim processing begins. The `parse_json_alg` function
+    // returns `None` for any header that lacks a string-valued `alg` key; the
+    // `match` arm in `verify_sep10_jwt` converts `None` (and any non-"EdDSA"
+    // value) into `Err(())` before the Ed25519 verification call is reached.
+    //
+    // These tests pin that rejection for four distinct malformed-header shapes:
+    //   1. `alg` key entirely absent  — `{}`
+    //   2. `alg` value is JSON null   — `{"alg":null}`
+    //   3. `alg` value is a number    — `{"alg":1}`
+    //   4. `alg` value is an array    — `{"alg":["EdDSA"]}`
+    //
+    // A helper builds a structurally valid three-part token (correct dot count,
+    // valid base64url segments, real Ed25519 signature over the signing input)
+    // so the only rejection reason is the malformed header — not a structural
+    // parse failure that would mask the alg-check.
+
+    /// Build a JWT with an arbitrary raw header JSON string.  The payload and
+    /// signature are well-formed so that the header is the only invalid part.
+    fn build_jwt_with_raw_header(
+        signing_key: &SigningKey,
+        raw_header: &str,
+        sub: &str,
+        exp: u64,
+    ) -> std::string::String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        let iat = 1u64;
+        let payload = format!(
+            r#"{{"sub":"{}","iat":{},"exp":{},"iss":"https://anchor.example.com"}}"#,
+            sub, iat, exp
+        );
+        let header_b64 = URL_SAFE_NO_PAD.encode(raw_header.as_bytes());
+        let payload_b64 = URL_SAFE_NO_PAD.encode(payload.as_bytes());
+        let signing_input = format!("{}.{}", header_b64, payload_b64);
+        let sig = signing_key.sign(signing_input.as_bytes());
+        let sig_b64 = URL_SAFE_NO_PAD.encode(sig.to_bytes());
+        format!("{}.{}", signing_input, sig_b64)
+    }
+
+    /// A header with no `alg` key at all must be rejected before signature or
+    /// claim checks run.
+    #[test]
+    fn verify_rejects_header_with_no_alg_key() {
+        let env = Env::default();
+        ledger(&env, 1_000);
+        let contract_id = make_contract_id(&env);
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let pk = Bytes::from_slice(&env, signing_key.verifying_key().as_bytes());
+
+        let attestor = Address::generate(&env);
+        let sub_str: std::string::String = attestor.to_string().to_string();
+        // Bare object — `alg` key is completely absent.
+        let jwt = build_jwt_with_raw_header(&signing_key, r#"{}"#, &sub_str, 5_000);
+        let token = String::from_str(&env, &jwt);
+
+        env.as_contract(&contract_id, || {
+            assert!(
+                verify_sep10_jwt(&env, &token, &pk, None).is_err(),
+                "header with no alg key must be rejected"
+            );
+        });
+    }
+
+    /// A header where `alg` is JSON `null` (not a string) must be rejected.
+    /// `parse_json_alg` requires a quoted string value; a bare `null` token
+    /// does not start with `"` and returns `None`.
+    #[test]
+    fn verify_rejects_header_with_null_alg_value() {
+        let env = Env::default();
+        ledger(&env, 1_000);
+        let contract_id = make_contract_id(&env);
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let pk = Bytes::from_slice(&env, signing_key.verifying_key().as_bytes());
+
+        let attestor = Address::generate(&env);
+        let sub_str: std::string::String = attestor.to_string().to_string();
+        let jwt =
+            build_jwt_with_raw_header(&signing_key, r#"{"alg":null,"typ":"JWT"}"#, &sub_str, 5_000);
+        let token = String::from_str(&env, &jwt);
+
+        env.as_contract(&contract_id, || {
+            assert!(
+                verify_sep10_jwt(&env, &token, &pk, None).is_err(),
+                "header with alg:null must be rejected"
+            );
+        });
+    }
+
+    /// A header where `alg` is a JSON number must be rejected.  A numeric token
+    /// does not start with `"`, so `parse_json_alg` returns `None`.
+    #[test]
+    fn verify_rejects_header_with_numeric_alg_value() {
+        let env = Env::default();
+        ledger(&env, 1_000);
+        let contract_id = make_contract_id(&env);
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let pk = Bytes::from_slice(&env, signing_key.verifying_key().as_bytes());
+
+        let attestor = Address::generate(&env);
+        let sub_str: std::string::String = attestor.to_string().to_string();
+        let jwt =
+            build_jwt_with_raw_header(&signing_key, r#"{"alg":1,"typ":"JWT"}"#, &sub_str, 5_000);
+        let token = String::from_str(&env, &jwt);
+
+        env.as_contract(&contract_id, || {
+            assert!(
+                verify_sep10_jwt(&env, &token, &pk, None).is_err(),
+                "header with numeric alg must be rejected"
+            );
+        });
+    }
+
+    /// A header where `alg` is a JSON array must be rejected.  An array token
+    /// starts with `[`, not `"`, so `parse_json_alg` returns `None`.
+    #[test]
+    fn verify_rejects_header_with_array_alg_value() {
+        let env = Env::default();
+        ledger(&env, 1_000);
+        let contract_id = make_contract_id(&env);
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let pk = Bytes::from_slice(&env, signing_key.verifying_key().as_bytes());
+
+        let attestor = Address::generate(&env);
+        let sub_str: std::string::String = attestor.to_string().to_string();
+        let jwt = build_jwt_with_raw_header(
+            &signing_key,
+            r#"{"alg":["EdDSA"],"typ":"JWT"}"#,
+            &sub_str,
+            5_000,
+        );
+        let token = String::from_str(&env, &jwt);
+
+        env.as_contract(&contract_id, || {
+            assert!(
+                verify_sep10_jwt(&env, &token, &pk, None).is_err(),
+                "header with array alg must be rejected"
             );
         });
     }
