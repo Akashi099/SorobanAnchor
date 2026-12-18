@@ -91,3 +91,16 @@ libfuzzer automatically maintains a corpus of interesting inputs:
 - [cargo-fuzz Guide](https://rust-fuzz.github.io/book/cargo-fuzz.html)
 - [libfuzzer Documentation](https://llvm.org/docs/LibFuzzer/)
 - [Rust Security Guidelines](https://anssi-fr.github.io/rust-guide/)
+
+## Deterministic seed reproduction
+
+The JSON target and ordinary library tests share `parse_json_response`.
+Committed seeds cover a valid synthetic response with an escaped newline and
+null field, truncated JSON, and invalid UTF-8. The tests assert the parsed
+fields or rejection and exercise the same serialization round trip as fuzzing.
+
+Replay without a fuzz campaign using `cargo test --manifest-path fuzz/Cargo.toml --lib`.
+Use `cargo fuzz run fuzz_target_json_response_parsing corpus/fuzz_target_json_response_parsing`
+from the fuzz directory to start a campaign with these seeds.
+
+These checks were added without execution, as requested.

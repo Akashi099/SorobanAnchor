@@ -581,6 +581,11 @@ fn stellar_invoke(
     }
 }
 
+/// Build machine-readable revoke output with proper JSON string escaping.
+fn revoke_output(address: &str) -> serde_json::Value {
+    serde_json::json!({ "revoked": true, "address": address })
+}
+
 // ── CLI definition ────────────────────────────────────────────────────────────
 
 #[derive(Parser)]
@@ -1184,14 +1189,8 @@ fn deploy(
     // --list: print deployment history and exit
     if list {
         let records = load_deployments();
-        if records.is_empty() {
-            println!("No deployments recorded.");
-        } else {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&records).unwrap_or_default()
-            );
-        }
+        println!("{}", serde_json::to_string_pretty(&records)
+            .expect("deployment records contain only JSON-compatible fields"));
         return;
     }
 
@@ -1698,7 +1697,7 @@ fn revoke(address: &str, contract_id: &str, network: &str, source: &SecretKey) {
         network,
         &["revoke_attestor", "--attestor", &address],
     );
-    println!("{{\"revoked\": true, \"address\": \"{address}\"}}");
+    println!("{}", revoke_output(address));
 }
 
 // ── Doctor command ────────────────────────────────────────────────────────────
@@ -3806,5 +3805,35 @@ mod cli_env_flag_precedence_tests {
         assert!(err.contains("--secret-key"), "got: {err}");
         assert!(err.contains("ANCHOR_ADMIN_SECRET"), "got: {err}");
         assert!(err.contains("--keypair-file"), "got: {err}");
+    }
+}
+
+#[cfg(test)]
+mod json_output_tests {
+    use super::*;
+
+    #[test]
+    fn revoke_output_escapes_string_values() {
+        let address = "synthetic-\"address\\with\nnewline";
+        let rendered = revoke_output(address).to_string();
+        let parsed: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(parsed["revoked"], true);
+        assert_eq!(parsed["address"], address);
+    }
+
+    #[test]
+    fn status_output_preserves_optional_fields_and_escaped_messages() {
+        let output = StatusOutput {
+            transaction_id: "synthetic-transaction".into(),
+            kind: "deposit".into(), status: "pending_external".into(),
+            amount_in: Some(100), amount_out: None, amount_fee: Some(1),
+            message: Some("waiting\nfor \"transfer\"".into()),
+        };
+        let rendered = serde_json::to_string_pretty(&output).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(parsed["transaction_id"], "synthetic-transaction");
+        assert_eq!(parsed["amount_in"], 100);
+        assert!(parsed["amount_out"].is_null());
+        assert_eq!(parsed["message"], output.message.unwrap());
     }
 }
