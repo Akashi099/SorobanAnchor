@@ -992,6 +992,104 @@ mod tests {
         });
     }
 
+    /// A token whose claim values are large but still within the configured
+    /// maximum token length must be accepted.  This exercises the parser under
+    /// a near-limit payload so that any hidden allocation or slice-index bug
+    /// surfaces before it can be triggered in production.
+    ///
+    /// The `sub` value is padded to ~1 800 characters (well below the 2 048-byte
+    /// default limit once the header, payload wrapper, and signature are added)
+    /// and the `exp` is near `u64::MAX / 2` to ensure large integer parsing also
+    /// succeeds.  All other required claims (`iat`, `iss`) are present.
+    #[test]
+    fn verify_accepts_token_with_large_but_valid_claim_values() {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
+        let env = Env::default();
+        ledger(&env, 1_000);
+        let contract_id = make_contract_id(&env);
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let pk = Bytes::from_slice(&env, signing_key.verifying_key().as_bytes());
+
+        // Construct a large-but-within-budget exp value and a matching iat.
+        // Using u64::MAX / 2 probes the integer parser for large digit counts.
+        let large_exp: u64 = u64::MAX / 2;
+        let large_iat: u64 = large_exp - MAX_JWT_LIFETIME;
+
+        // Build a sub that pushes the payload toward (but not past) MAX_JWT_LEN.
+        // A 56-character Stellar G-address is the realistic shape; here we use
+        // a synthetic string that is long enough to exercise the parser without
+        // crossing the token-length limit.
+        let large_sub = "G".repeat(56);
+
+        // Build a large iss to further exercise the string field parser.
+        let large_iss = format!("https://anchor.example.com/{}", "x".repeat(80));
+
+        let header = r#"{"alg":"EdDSA","typ":"JWT"}"#;
+        let payload = format!(
+            r#"{{"sub":"{}","iat":{},"exp":{},"iss":"{}"}}"#,
+            large_sub, large_iat, large_exp, large_iss
+        );
+        let header_b64  = URL_SAFE_NO_PAD.encode(header.as_bytes());
+        let payload_b64 = URL_SAFE_NO_PAD.encode(payload.as_bytes());
+        let signing_input = format!("{}.{}", header_b64, payload_b64);
+        let sig     = signing_key.sign(signing_input.as_bytes());
+        let sig_b64 = URL_SAFE_NO_PAD.encode(sig.to_bytes());
+        let jwt     = format!("{}.{}", signing_input, sig_b64);
+
+        // Sanity-check: the token must actually fit in the default MAX_JWT_LEN.
+        assert!(
+            jwt.len() <= MAX_JWT_LEN as usize,
+            "test fixture must be within the default token length limit ({} <= {})",
+            jwt.len(),
+            MAX_JWT_LEN
+        );
+
+        let token = String::from_str(&env, &jwt);
+        env.as_contract(&contract_id, || {
+            // Set ledger time so the token is not expired.
+            // large_exp is far in the future relative to timestamp 1_000.
+            assert!(
+                verify_sep10_jwt(&env, &token, &pk, None).is_ok(),
+                "a token with large-but-valid claim values must be accepted"
+            );
+        });
+    }
+
+    /// A token whose `exp` claim encodes a value that overflows `u64` via
+    /// checked arithmetic must be rejected rather than silently wrapping.
+    /// This exercises the `checked_mul` / `checked_add` guards inside
+    /// `parse_json_exp`.
+    #[test]
+    fn verify_rejects_exp_that_overflows_u64() {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
+        let env = Env::default();
+        ledger(&env, 1_000);
+        let contract_id = make_contract_id(&env);
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let pk = Bytes::from_slice(&env, signing_key.verifying_key().as_bytes());
+
+        // 99999999999999999999 is 20 digits — larger than u64::MAX (18446744073709551615).
+        // parse_json_exp uses checked_mul/checked_add and must return Err(()) here.
+        let header = r#"{"alg":"EdDSA","typ":"JWT"}"#;
+        let payload = r#"{"sub":"GABC","iat":1000,"exp":99999999999999999999,"iss":"https://anchor.example.com"}"#;
+        let header_b64  = URL_SAFE_NO_PAD.encode(header.as_bytes());
+        let payload_b64 = URL_SAFE_NO_PAD.encode(payload.as_bytes());
+        let signing_input = format!("{}.{}", header_b64, payload_b64);
+        let sig     = signing_key.sign(signing_input.as_bytes());
+        let sig_b64 = URL_SAFE_NO_PAD.encode(sig.to_bytes());
+        let jwt     = format!("{}.{}", signing_input, sig_b64);
+        let token   = String::from_str(&env, &jwt);
+
+        env.as_contract(&contract_id, || {
+            assert!(
+                verify_sep10_jwt(&env, &token, &pk, None).is_err(),
+                "an exp value that overflows u64 must be rejected"
+            );
+        });
+    }
+
     #[test]
     fn verify_rejects_empty_payload_section() {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};

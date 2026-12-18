@@ -531,6 +531,90 @@ mod tests {
     /// Verify that per-ID counters do NOT accumulate in instance storage.
     /// After recording a replay, instance storage should only hold the
     /// aggregate metrics key, not per-ID attempt keys.
+    /// IDs that differ only in a single interior byte (both entirely printable /
+    /// "valid" ASCII characters) must map to separate attempt counters.
+    ///
+    /// This pins the guarantee that `make_storage_key` does **not** normalize,
+    /// truncate, or case-fold its input: `b"txn-001"` and `b"txn-002"` share a
+    /// six-byte prefix and differ only in the last character, yet they must
+    /// never share a counter.  A similar check exists for raw byte values
+    /// (`test_distinct_request_ids_have_separate_counters`); this test focuses
+    /// on IDs whose bytes are all in the printable ASCII range, which is the
+    /// realistic shape of production request identifiers.
+    #[test]
+    fn test_ids_differing_in_one_valid_char_are_not_collapsed() {
+        let (env, cid) = make_test_env();
+        let actor = Address::generate(&env);
+
+        // These two IDs share a six-byte prefix and differ only in the final
+        // character ('1' vs '2').  Both are entirely printable ASCII.
+        let id_a = Bytes::from_slice(&env, b"txn-001");
+        let id_b = Bytes::from_slice(&env, b"txn-002");
+
+        // Record a replay for id_a only.
+        env.as_contract(&cid, || {
+            record_replay_detection(&env, &id_a, &actor);
+        });
+
+        let count_a = env.as_contract(&cid, || get_replay_count_for_id(&env, &id_a));
+        let count_b = env.as_contract(&cid, || get_replay_count_for_id(&env, &id_b));
+
+        assert_eq!(count_a, 1, "id_a must have exactly one attempt recorded");
+        assert_eq!(count_b, 0, "id_b must be unaffected; a one-char difference must not collapse IDs");
+    }
+
+    /// IDs that differ only in case ('A' vs 'a') must remain distinct.
+    ///
+    /// A storage key implementation that lower-cases or upper-cases its input
+    /// before hashing would collapse `b"Token-ABC"` and `b"Token-abc"` into the
+    /// same bucket.  `make_storage_key` hashes raw bytes verbatim, so case
+    /// differences must always produce different keys.
+    #[test]
+    fn test_ids_differing_only_in_case_are_not_collapsed() {
+        let (env, cid) = make_test_env();
+        let actor = Address::generate(&env);
+
+        let id_upper = Bytes::from_slice(&env, b"Token-ABC");
+        let id_lower = Bytes::from_slice(&env, b"Token-abc");
+
+        env.as_contract(&cid, || {
+            record_replay_detection(&env, &id_upper, &actor);
+        });
+
+        let count_upper = env.as_contract(&cid, || get_replay_count_for_id(&env, &id_upper));
+        let count_lower = env.as_contract(&cid, || get_replay_count_for_id(&env, &id_lower));
+
+        assert_eq!(count_upper, 1, "id_upper must have one attempt recorded");
+        assert_eq!(count_lower, 0, "id_lower must be unaffected; case differences must not collapse IDs");
+    }
+
+    /// Recording replays for two IDs that differ only in one interior byte
+    /// must each accumulate independently and must not bleed into one another.
+    #[test]
+    fn test_independent_accumulation_for_similar_ids() {
+        let (env, cid) = make_test_env();
+        let actor = Address::generate(&env);
+
+        let id_x = Bytes::from_slice(&env, b"req-x");
+        let id_y = Bytes::from_slice(&env, b"req-y");
+
+        // Record two replays for id_x and one for id_y.
+        env.as_contract(&cid, || { record_replay_detection(&env, &id_x, &actor); });
+        env.as_contract(&cid, || { record_replay_detection(&env, &id_x, &actor); });
+        env.as_contract(&cid, || { record_replay_detection(&env, &id_y, &actor); });
+
+        let count_x = env.as_contract(&cid, || get_replay_count_for_id(&env, &id_x));
+        let count_y = env.as_contract(&cid, || get_replay_count_for_id(&env, &id_y));
+
+        assert_eq!(count_x, 2, "id_x must have exactly two attempts recorded");
+        assert_eq!(count_y, 1, "id_y must have exactly one attempt recorded independently");
+
+        // Aggregate unique-id counter must reflect two distinct IDs.
+        let metrics = env.as_contract(&cid, || get_replay_metrics(&env));
+        assert_eq!(metrics.unique_replayed_ids, 2);
+        assert_eq!(metrics.total_replay_attempts, 3);
+    }
+
     #[test]
     fn test_per_id_counter_not_in_instance_storage() {
         let (env, cid) = make_test_env();
