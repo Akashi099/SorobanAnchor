@@ -852,3 +852,53 @@ fn is_expired(env: &Env, proposal: &CacheInvalidationProposal) -> bool {
         .saturating_add(proposal.expiry_ledgers);
     current >= expiry
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soroban_sdk::testutils::{Address as _, Ledger};
+    use crate::contract::AnchorKitContract;
+
+    // #1575: quorum remains valid across the expiry boundary, but cannot
+    // authorize execution at or after that boundary.
+    #[test]
+    fn quorum_execution_respects_expiry_boundary() {
+        for sequence in [109, 110, 111] {
+            let env = Env::default();
+            env.ledger().with_mut(|ledger| ledger.sequence_number = 100);
+            let cid = env.register_contract(None, AnchorKitContract);
+            let proposer = Address::generate(&env);
+            let endorser = Address::generate(&env);
+            let anchor = Address::generate(&env);
+            let pid = env.as_contract(&cid, || {
+                set_config(&env, CacheGovernanceConfig {
+                    quorum_threshold: 2,
+                    proposal_expiry_ledgers: 10,
+                }).unwrap();
+                let pid = propose(&env, &proposer, &anchor).unwrap();
+                endorse(&env, &endorser, pid).unwrap();
+                pid
+            });
+
+            env.ledger().with_mut(|ledger| ledger.sequence_number = sequence);
+            env.as_contract(&cid, || {
+                let before = get_proposal(&env, pid).unwrap();
+                assert_eq!(before.endorsements.len(), 2);
+                assert!(!before.executed);
+                if sequence < 110 {
+                    assert_eq!(execute(&env, pid).unwrap(), anchor);
+                    assert!(get_proposal(&env, pid).unwrap().executed);
+                } else {
+                    assert_eq!(execute(&env, pid).unwrap_err().code, ErrorCode::StaleQuote);
+                    // Even a duplicate endorsement must be rejected after expiry.
+                    assert_eq!(endorse(&env, &proposer, pid).unwrap_err().code, ErrorCode::StaleQuote);
+                    let after = get_proposal(&env, pid).unwrap();
+                    assert!(!after.executed);
+                    assert_eq!(after.endorsements, before.endorsements);
+                    assert_eq!(after.anchor, before.anchor);
+                    assert_eq!(proposal_count(&env), 1);
+                }
+            });
+        }
+    }
+}
