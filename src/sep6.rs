@@ -2060,4 +2060,115 @@ mod tests {
             );
         }
     }
+
+    // ── Zero and boundary amount values in deposit / withdrawal fields ────────
+    //
+    // SEP-6 permits zero as a bound value: a zero minimum means "no minimum"
+    // in many anchor implementations.  The u64 amount fields in
+    // RawDepositResponse / RawWithdrawalResponse accept zero because the
+    // protocol context explicitly allows it — unlike signed types, a u64 of
+    // zero is non-negative and must pass through without rejection.
+
+    /// A deposit with min_amount = 0 and max_amount = 0 must be accepted.
+    /// Equal bounds (including both zero) are a valid degenerate range.
+    #[test]
+    fn test_deposit_zero_min_and_max_amounts_accepted() {
+        let mut raw = raw_deposit();
+        raw.min_amount = Some(0);
+        raw.max_amount = Some(0);
+        let resp = initiate_deposit(raw).unwrap();
+        assert_eq!(resp.min_amount, Some(0));
+        assert_eq!(resp.max_amount, Some(0));
+    }
+
+    /// A deposit with min_amount = 0 and a positive max_amount must be accepted
+    /// (zero minimum is a valid lower bound).
+    #[test]
+    fn test_deposit_zero_min_positive_max_accepted() {
+        let mut raw = raw_deposit();
+        raw.min_amount = Some(0);
+        raw.max_amount = Some(100);
+        let resp = initiate_deposit(raw).unwrap();
+        assert_eq!(resp.min_amount, Some(0));
+        assert_eq!(resp.max_amount, Some(100));
+    }
+
+    /// A deposit with fee_fixed = 0 must be accepted and passed through unchanged.
+    #[test]
+    fn test_deposit_zero_fee_accepted() {
+        let mut raw = raw_deposit();
+        raw.fee_fixed = Some(0);
+        let resp = initiate_deposit(raw).unwrap();
+        assert_eq!(resp.fee_fixed, Some(0));
+    }
+
+    /// A withdrawal with min_amount = 0 and max_amount = 0 must be accepted.
+    #[test]
+    fn test_withdrawal_zero_min_and_max_amounts_accepted() {
+        let mut raw = raw_withdrawal();
+        raw.min_amount = Some(0);
+        raw.max_amount = Some(0);
+        let resp = initiate_withdrawal(raw).unwrap();
+        assert_eq!(resp.min_amount, Some(0));
+        assert_eq!(resp.max_amount, Some(0));
+    }
+
+    /// A withdrawal with min_amount = 0 and a positive max_amount must be accepted.
+    #[test]
+    fn test_withdrawal_zero_min_positive_max_accepted() {
+        let mut raw = raw_withdrawal();
+        raw.min_amount = Some(0);
+        raw.max_amount = Some(5_000);
+        let resp = initiate_withdrawal(raw).unwrap();
+        assert_eq!(resp.min_amount, Some(0));
+        assert_eq!(resp.max_amount, Some(5_000));
+    }
+
+    /// A withdrawal with fee_fixed = 0 must be accepted and passed through unchanged.
+    #[test]
+    fn test_withdrawal_zero_fee_accepted() {
+        let mut raw = raw_withdrawal();
+        raw.fee_fixed = Some(0);
+        let resp = initiate_withdrawal(raw).unwrap();
+        assert_eq!(resp.fee_fixed, Some(0));
+    }
+
+    /// Transaction status response with amount_in = 0, amount_out = 0,
+    /// amount_fee = 0 must be accepted (a zero-value completed transaction
+    /// is a valid, if unusual, protocol outcome).
+    #[test]
+    fn test_transaction_status_zero_amounts_accepted() {
+        let mut raw = raw_tx_status();
+        raw.amount_in = Some(0);
+        raw.amount_out = Some(0);
+        raw.amount_fee = Some(0);
+        let resp = fetch_transaction_status(raw).unwrap();
+        assert_eq!(resp.amount_in, Some(0));
+        assert_eq!(resp.amount_out, Some(0));
+        assert_eq!(resp.amount_fee, Some(0));
+    }
+
+    /// A deposit where ONLY min_amount is zero (max absent) must pass —
+    /// the absent bound removes the upper constraint entirely.
+    #[test]
+    fn test_deposit_zero_min_absent_max_accepted() {
+        let mut raw = raw_deposit();
+        raw.min_amount = Some(0);
+        raw.max_amount = None;
+        let resp = initiate_deposit(raw).unwrap();
+        assert_eq!(resp.min_amount, Some(0));
+        assert_eq!(resp.max_amount, None);
+    }
+
+    /// A withdrawal where ONLY max_amount is zero (min absent) must pass.
+    /// The absent lower bound removes the minimum constraint.
+    #[test]
+    fn test_withdrawal_absent_min_zero_max_accepted() {
+        let mut raw = raw_withdrawal();
+        raw.min_amount = None;
+        raw.max_amount = Some(0);
+        let resp = initiate_withdrawal(raw).unwrap();
+        assert_eq!(resp.min_amount, None);
+        assert_eq!(resp.max_amount, Some(0));
+    }
 }
