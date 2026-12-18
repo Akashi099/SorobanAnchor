@@ -1094,6 +1094,53 @@ mod tests {
         assert_eq!(result.status, TransactionStatus::Error);
     }
 
+    // ── #1540 interactive flow troubleshooting matrix ─────────────────────────
+    // Backs the matrix in docs/sep24-response-troubleshooting.md.
+
+    #[test]
+    fn test_sep24_interactive_status_matrix() {
+        use crate::sep6::StatusCategory as C;
+        use TransactionStatus as S;
+        let cases = [
+            ("incomplete", S::Incomplete, C::Active),
+            ("pending_user_transfer_start", S::PendingUser, C::Active),
+            ("pending_anchor", S::PendingAnchor, C::Active),
+            ("completed", S::Completed, C::Completed),
+            ("refunded", S::Refunded, C::Refunded),
+            ("expired", S::Expired, C::Expired),
+            ("error", S::Error, C::Failed),
+            ("  INCOMPLETE  ", S::Incomplete, C::Active),
+        ];
+        for (raw_status, expected_status, expected_category) in cases {
+            let raw = RawSep24TransactionResponse {
+                id: "tx-matrix".to_string(),
+                status: raw_status.to_string(),
+                more_info_url: None,
+                stellar_transaction_id: None,
+                asset_code: None,
+            };
+            let result = fetch_sep24_transaction_status(raw).unwrap();
+            assert_eq!(result.status, expected_status, "status for {raw_status:?}");
+            let category = result.status.classify();
+            assert_eq!(category, expected_category, "category for {raw_status:?}");
+        }
+    }
+
+    #[test]
+    fn test_sep24_whitespace_only_status_maps_to_error_variant() {
+        // Only an exactly empty `status` is rejected; whitespace passes the
+        // presence check and normalizes to `Error`.
+        let raw = RawSep24TransactionResponse {
+            id: "tx-ws".to_string(),
+            status: "   ".to_string(),
+            more_info_url: None,
+            stellar_transaction_id: None,
+            asset_code: None,
+        };
+        let result = fetch_sep24_transaction_status(raw).unwrap();
+        assert_eq!(result.status, TransactionStatus::Error);
+    }
+
     // ── #835 blank interactive redirect URL is rejected ──────────────────────
 
     #[test]

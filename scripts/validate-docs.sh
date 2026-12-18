@@ -139,19 +139,26 @@ done
 section "Heading Consistency"
 
 for file in "${MD_FILES[@]}"; do
-  # Each file should have exactly one H1
-  h1_count=$(grep -c '^# ' "$file" 2>/dev/null || echo 0)
+  # Each file should have exactly one H1. Lines inside fenced code blocks
+  # (e.g. `# comment` in a bash example) are not headings and are skipped.
+  h1_count=$(awk '/^```/ { in_fence = !in_fence; next } !in_fence && /^# / { n++ } END { print n + 0 }' "$file" 2>/dev/null || echo 0)
   if [[ "$h1_count" -eq 0 ]]; then
     warn "$file — missing H1 heading"
   elif [[ "$h1_count" -gt 1 ]]; then
     fail "$file — multiple H1 headings ($h1_count found)"
   fi
 
-  # Detect heading level skips (e.g. H1 → H3 without H2)
+  # Detect heading level skips (e.g. H1 → H3 without H2), ignoring fenced code
   prev_level=0
   line_num=0
+  in_fence=false
   while IFS= read -r line; do
     line_num=$((line_num + 1))
+    if [[ "$line" =~ ^\`\`\` ]]; then
+      $in_fence && in_fence=false || in_fence=true
+      continue
+    fi
+    $in_fence && continue
     if [[ "$line" =~ ^(#{1,6})[[:space:]] ]]; then
       level="${#BASH_REMATCH[1]}"
       if [[ $prev_level -gt 0 && $level -gt $((prev_level + 1)) ]]; then
