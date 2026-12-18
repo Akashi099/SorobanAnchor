@@ -1030,6 +1030,133 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
+    // Internationalized / deceptive domain text — issue: IDN homographs
+    // ------------------------------------------------------------------
+    //
+    // The validator already rejects raw Unicode hostnames because
+    // validate_url_characters enforces ASCII-only.  The tests below
+    // cover the complementary surface:
+    //
+    //   • Punycode homograph labels (xn-- encoded) that are valid ASCII
+    //     but visually resemble trusted names (e.g. apple → xn--pple-43d).
+    //   • A null byte embedded in the domain string.
+    //   • Look-alike ASCII characters used for typosquatting.
+    //
+    // All of these must be handled by the existing rules (ASCII char
+    // validation + label structure rules); no new logic is required.
+    // These tests document and pin that behavior.
+
+    /// Raw Unicode characters in a hostname are rejected because they are
+    /// not ASCII.  This is the baseline for the IDN surface.
+    #[test]
+    fn test_unicode_characters_in_hostname_rejected() {
+        // Cyrillic 'а' (U+0430) looks identical to ASCII 'a'.
+        assert!(validate_anchor_domain("https://exаmple.com").is_err(),
+            "Cyrillic lookalike must be rejected");
+        // Greek lowercase 'ο' (U+03BF) looks like 'o'.
+        assert!(validate_anchor_domain("https://gοοgle.com").is_err(),
+            "Greek lookalike must be rejected");
+        // Full-width ASCII digits / letters (U+FF01+).
+        assert!(validate_anchor_domain("https://ｅｘａｍｐｌｅ.com").is_err(),
+            "Full-width characters must be rejected");
+    }
+
+    /// Punycode-encoded labels (xn--) are ASCII and pass character
+    /// validation.  The validator cannot decode them back to Unicode to
+    /// detect visual homographs — that is intentional (we reject Unicode
+    /// at input, not at the Punycode level).  These tests document that
+    /// legitimate-looking Punycode passes, so operators using an allow/deny
+    /// list must add such labels explicitly when needed.
+    #[test]
+    fn test_punycode_labels_are_valid_ascii_and_accepted() {
+        // xn--mnchen-3ya = münchen — valid Punycode, valid DNS label.
+        assert!(validate_anchor_domain("https://xn--mnchen-3ya.de").is_ok());
+        // xn--nxasmq6b = a Punycode label with only valid DNS characters.
+        assert!(validate_anchor_domain("https://xn--nxasmq6b.example.com").is_ok());
+    }
+
+    /// A deny-list policy can explicitly block known deceptive Punycode labels
+    /// even though they pass the structural validator.
+    #[test]
+    fn test_policy_can_block_deceptive_punycode_label() {
+        // Suppose the operator knows "xn--pple-43d.com" is a homograph of
+        // "apple.com".  They add it to the deny list.
+        let policy = DomainPolicy::allow_all().with_deny("xn--pple-43d.com");
+        assert!(
+            validate_anchor_domain_with_policy("https://xn--pple-43d.com", Some(&policy)).is_err(),
+            "explicitly denied Punycode homograph must be blocked"
+        );
+        // A legitimate host is unaffected.
+        assert!(
+            validate_anchor_domain_with_policy("https://apple.com", Some(&policy)).is_ok()
+        );
+    }
+
+    /// A null byte (0x00) embedded anywhere in the URL must be rejected.
+    /// Some parsers terminate strings at null bytes, which could allow
+    /// the prefix before the null to pass allowlist checks while the full
+    /// string routes to a different host.
+    #[test]
+    fn test_null_byte_in_url_rejected() {
+        // Null byte in the hostname.
+        let with_null = "https://evil\x00.example.com";
+        assert!(validate_anchor_domain(with_null).is_err(),
+            "null byte in hostname must be rejected");
+        // Null byte after a seemingly valid prefix.
+        let prefix_bypass = "https://safe.example.com\x00.evil.com";
+        assert!(validate_anchor_domain(prefix_bypass).is_err(),
+            "null byte null-termination bypass must be rejected");
+    }
+
+    /// Classic ASCII typosquatting: extra letters, transposed characters,
+    /// or look-alike ASCII sequences.  These produce structurally valid
+    /// domains that the validator accepts — an operator must use a policy
+    /// deny/allow list to block them.  These tests document that the
+    /// structural validator deliberately does NOT block them (they are
+    /// real, registered DNS names from the syntax perspective).
+    #[test]
+    fn test_ascii_typosquats_are_structurally_valid() {
+        // These are syntactically valid ASCII domain names.
+        for domain in [
+            "https://exarnple.com",   // 'rn' → looks like 'm'
+            "https://anchoor.com",    // doubled 'o'
+            "https://stelIar.org",    // capital 'I' instead of 'l'
+        ] {
+            assert!(
+                validate_anchor_domain(domain).is_ok(),
+                "{:?} is syntactically valid ASCII — policy list must handle blocking",
+                domain
+            );
+        }
+    }
+
+    /// An operator can use a deny-all + allow list policy to restrict
+    /// accepted hosts to exactly one known-good anchor, thereby neutralising
+    /// typosquats regardless of their ASCII validity.
+    #[test]
+    fn test_deny_all_allowlist_blocks_typosquat() {
+        let policy = DomainPolicy::deny_all().with_allow("anchor.example.com");
+
+        assert!(validate_anchor_domain_with_policy(
+            "https://anchor.example.com", Some(&policy)
+        ).is_ok());
+
+        // All typosquats or unexpected anchors are blocked.
+        for blocked in [
+            "https://anchoor.example.com",
+            "https://anchor.exarnple.com",
+            "https://anchor.example.org",
+            "https://xn--anchor-example.com",
+        ] {
+            assert!(
+                validate_anchor_domain_with_policy(blocked, Some(&policy)).is_err(),
+                "{:?} must be blocked by deny-all + allow list",
+                blocked
+            );
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Issue #1132: Enforce hostname length limits
     // ------------------------------------------------------------------
 
