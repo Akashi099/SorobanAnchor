@@ -366,6 +366,14 @@ pub enum RequestCredentials {
     },
 }
 
+/// Header names that arbitrary-header credentials may never override.
+///
+/// `Authorization` and `Proxy-Authorization` carry the structured Bearer and
+/// Basic credential paths, and `Host` pins routing; a custom header credential
+/// matching any of these (case-insensitively) is rejected during validation
+/// so an anchor-supplied secret can never rewrite them.
+const PROTECTED_HEADER_NAMES: &[&str] = &["authorization", "proxy-authorization", "host"];
+
 /// `Debug` redacts every secret; only usernames and header names are shown.
 impl core::fmt::Debug for RequestCredentials {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2999,7 +3007,7 @@ mod tests {
         };
         // has_idempotency_key must agree: empty key is absent.
         assert!(!opts.has_idempotency_key(), "has_idempotency_key should be false for Some(\"\")");
-        let headers = opts.build_headers("body").expect("valid options");
+        let headers = opts.build_headers("body").unwrap();
         let names: alloc::vec::Vec<&str> = headers.iter().map(|(k, _)| k.as_str()).collect();
         assert!(
             !names.contains(&"Idempotency-Key"),
@@ -3016,7 +3024,7 @@ mod tests {
     fn build_headers_non_empty_idempotency_key_emits_header_once() {
         let opts = OutboundRequestOptions::with_idempotency_key("txn-xyz");
         assert!(opts.has_idempotency_key());
-        let headers = opts.build_headers("body").expect("valid options");
+        let headers = opts.build_headers("body").unwrap();
         let ik_count = headers.iter().filter(|(k, _)| k == "Idempotency-Key").count();
         let ri_count = headers.iter().filter(|(k, _)| k == "X-Request-Id").count();
         assert_eq!(ik_count, 1, "Idempotency-Key should appear exactly once");
@@ -3038,8 +3046,7 @@ mod tests {
                 credentials: None,
             };
             let reported = opts.has_idempotency_key();
-            let emitted = opts.build_headers("x")
-                .expect("valid options")
+            let emitted = opts.build_headers("x").unwrap()
                 .iter()
                 .any(|(k, _)| k == "Idempotency-Key");
             assert_eq!(

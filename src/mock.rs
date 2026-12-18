@@ -25,12 +25,14 @@
 //! ```
 
 extern crate alloc;
-use alloc::string::{String, ToString};
 use alloc::format;
+use alloc::string::{String, ToString};
 
-use crate::sep6::{RawDepositResponse, RawWithdrawalResponse, RawTransactionResponse};
-use crate::sep24::{RawInteractiveDepositResponse, RawInteractiveWithdrawalResponse, RawSep24TransactionResponse};
-use crate::sep38::{RawPrice, RawFirmQuote};
+use crate::sep24::{
+    RawInteractiveDepositResponse, RawInteractiveWithdrawalResponse, RawSep24TransactionResponse,
+};
+use crate::sep38::{RawFirmQuote, RawPrice};
+use crate::sep6::{RawDepositResponse, RawTransactionResponse, RawWithdrawalResponse};
 
 // ── Sentinel values ───────────────────────────────────────────────────────────
 
@@ -145,7 +147,9 @@ pub fn mock_sep24_transaction_pending() -> RawSep24TransactionResponse {
     RawSep24TransactionResponse {
         id: MOCK_TXN_ID_24.to_string(),
         status: "pending_user_transfer_start".to_string(),
-        more_info_url: Some(format!("{MOCK_ANCHOR_URL}/sep24/transaction?id={MOCK_TXN_ID_24}")),
+        more_info_url: Some(format!(
+            "{MOCK_ANCHOR_URL}/sep24/transaction?id={MOCK_TXN_ID_24}"
+        )),
         stellar_transaction_id: None,
         asset_code: Some(MOCK_ASSET_CODE.to_string()),
     }
@@ -156,7 +160,9 @@ pub fn mock_sep24_transaction_completed() -> RawSep24TransactionResponse {
     RawSep24TransactionResponse {
         id: MOCK_TXN_ID_24.to_string(),
         status: "completed".to_string(),
-        more_info_url: Some(format!("{MOCK_ANCHOR_URL}/sep24/transaction?id={MOCK_TXN_ID_24}")),
+        more_info_url: Some(format!(
+            "{MOCK_ANCHOR_URL}/sep24/transaction?id={MOCK_TXN_ID_24}"
+        )),
         stellar_transaction_id: Some("mock-stellar-sep24-txn".to_string()),
         asset_code: Some(MOCK_ASSET_CODE.to_string()),
     }
@@ -250,7 +256,9 @@ pub fn mock_deposit_response_full() -> RawDepositResponse {
         fee_fixed: Some(5),
         status: Some("pending_external".to_string()),
         clawback_enabled: Some(true),
-        stellar_memo: Some("a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3".to_string()),
+        stellar_memo: Some(
+            "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3".to_string(),
+        ),
         stellar_memo_type: Some("hash".to_string()),
         asset_code: Some("USDC".to_string()),
     }
@@ -315,7 +323,9 @@ pub fn mock_sep24_transaction_full() -> RawSep24TransactionResponse {
     RawSep24TransactionResponse {
         id: "sep24-full-001".to_string(),
         status: "completed".to_string(),
-        more_info_url: Some(format!("{MOCK_ANCHOR_URL}/sep24/transaction?id=sep24-full-001")),
+        more_info_url: Some(format!(
+            "{MOCK_ANCHOR_URL}/sep24/transaction?id=sep24-full-001"
+        )),
         stellar_transaction_id: Some("stellar-txn-full-001".to_string()),
         asset_code: Some("USDC".to_string()),
     }
@@ -384,25 +394,12 @@ pub fn mock_transaction_response_pending_user_transfer_complete() -> RawTransact
     }
 }
 
-/// Returns a SEP-6 deposit response with "completed" status.
-pub fn mock_transaction_response_completed() -> RawTransactionResponse {
-    RawTransactionResponse {
-        transaction_id: MOCK_TXN_ID.to_string(),
-        kind: Some("deposit".to_string()),
-        status: "completed".to_string(),
-        amount_in: Some(100),
-        amount_out: Some(99),
-        amount_fee: Some(1),
-        message: Some("Transaction complete".to_string()),
-    }
-}
-
-/// Returns a SEP-6 transaction response with "expired_transaction" status.
+/// Returns a SEP-6 transaction response with "expired" status.
 pub fn mock_transaction_response_expired() -> RawTransactionResponse {
     RawTransactionResponse {
         transaction_id: "expired-txn-001".to_string(),
         kind: Some("deposit".to_string()),
-        status: "expired_transaction".to_string(),
+        status: "expired".to_string(),
         amount_in: None,
         amount_out: None,
         amount_fee: None,
@@ -449,7 +446,9 @@ pub fn mock_sep24_transaction_pending_anchor() -> RawSep24TransactionResponse {
     RawSep24TransactionResponse {
         id: "sep24-pending-anchor-001".to_string(),
         status: "pending_anchor".to_string(),
-        more_info_url: Some(format!("{MOCK_ANCHOR_URL}/sep24/transaction?id=sep24-pending-anchor-001")),
+        more_info_url: Some(format!(
+            "{MOCK_ANCHOR_URL}/sep24/transaction?id=sep24-pending-anchor-001"
+        )),
         stellar_transaction_id: None,
         asset_code: Some(MOCK_ASSET_CODE.to_string()),
     }
@@ -460,17 +459,19 @@ pub fn mock_sep24_transaction_pending_user_transfer_complete() -> RawSep24Transa
     RawSep24TransactionResponse {
         id: "sep24-pending-user-transfer-001".to_string(),
         status: "pending_user_transfer_complete".to_string(),
-        more_info_url: Some(format!("{MOCK_ANCHOR_URL}/sep24/transaction?id=sep24-pending-user-transfer-001")),
+        more_info_url: Some(format!(
+            "{MOCK_ANCHOR_URL}/sep24/transaction?id=sep24-pending-user-transfer-001"
+        )),
         stellar_transaction_id: None,
         asset_code: Some(MOCK_ASSET_CODE.to_string()),
     }
 }
 
-/// Returns a SEP-24 transaction response with "expired_transaction" status.
+/// Returns a SEP-24 transaction response with "expired" status.
 pub fn mock_sep24_transaction_expired() -> RawSep24TransactionResponse {
     RawSep24TransactionResponse {
         id: "sep24-expired-001".to_string(),
-        status: "expired_transaction".to_string(),
+        status: "expired".to_string(),
         more_info_url: None,
         stellar_transaction_id: None,
         asset_code: None,
@@ -482,7 +483,9 @@ pub fn mock_sep24_transaction_refunded() -> RawSep24TransactionResponse {
     RawSep24TransactionResponse {
         id: "sep24-refunded-001".to_string(),
         status: "refunded".to_string(),
-        more_info_url: Some(format!("{MOCK_ANCHOR_URL}/sep24/transaction?id=sep24-refunded-001")),
+        more_info_url: Some(format!(
+            "{MOCK_ANCHOR_URL}/sep24/transaction?id=sep24-refunded-001"
+        )),
         stellar_transaction_id: Some("stellar-refund-txn".to_string()),
         asset_code: Some(MOCK_ASSET_CODE.to_string()),
     }
