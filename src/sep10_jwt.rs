@@ -102,9 +102,7 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);
     }
-    haystack
-        .windows(needle.len())
-        .position(|w| w == needle)
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 /// Parse `"exp": <digits>` (first occurrence).
@@ -120,10 +118,7 @@ fn parse_json_exp(payload: &[u8]) -> Result<u64, ()> {
     while i < payload.len() && payload[i].is_ascii_digit() {
         any = true;
         let d = (payload[i] - b'0') as u64;
-        n = n
-            .checked_mul(10)
-            .and_then(|x| x.checked_add(d))
-            .ok_or(())?;
+        n = n.checked_mul(10).and_then(|x| x.checked_add(d)).ok_or(())?;
         i += 1;
     }
     if !any {
@@ -148,7 +143,11 @@ fn parse_json_nbf(payload: &[u8]) -> Option<u64> {
         n = n.checked_mul(10).and_then(|x| x.checked_add(d))?;
         i += 1;
     }
-    if !any { None } else { Some(n) }
+    if !any {
+        None
+    } else {
+        Some(n)
+    }
 }
 
 /// Parse `"iat": <digits>` (first occurrence). Returns `None` if claim is absent.
@@ -167,7 +166,11 @@ fn parse_json_iat(payload: &[u8]) -> Option<u64> {
         n = n.checked_mul(10).and_then(|x| x.checked_add(d))?;
         i += 1;
     }
-    if !any { None } else { Some(n) }
+    if !any {
+        None
+    } else {
+        Some(n)
+    }
 }
 
 /// Parse `"jti":"..."` string value (first occurrence). Returns `None` if absent.
@@ -364,7 +367,7 @@ pub fn verify_sep10_jwt(
     // The `alg` claim must be exactly "EdDSA"; text elsewhere in the header
     // must not satisfy the check.
     match parse_json_alg(&header_dec) {
-        Some(alg) if alg.as_slice() == b"EdDSA" => {}
+        Some(alg) if alg.as_slice() == b"EdDSA" => {},
         _ => return Err(()),
     }
 
@@ -414,7 +417,10 @@ pub fn verify_sep10_jwt(
     // Use checked_sub so that an iat > exp (or an iat so large the subtraction
     // would wrap) is treated as an invalid lifetime rather than silently
     // producing 0 or wrapping to a small value that appears within limits.
-    if exp.checked_sub(iat).map_or(true, |lifetime| lifetime > MAX_JWT_LIFETIME) {
+    if exp
+        .checked_sub(iat)
+        .map_or(true, |lifetime| lifetime > MAX_JWT_LIFETIME)
+    {
         return Err(());
     }
 
@@ -436,31 +442,32 @@ pub fn verify_sep10_jwt(
     // store mutation (set + extend_ttl) is deferred until after all claim checks
     // complete, so that an invalid token — one whose iss or sub fails — never
     // consumes a JTI that a later valid token sharing the same JTI needs.
-    let jti_store: Option<(soroban_sdk::BytesN<32>, u32)> = if let Some(jti_bytes) = parse_json_jti(&payload_dec) {
-        if jti_bytes.len() > JTI_MAX_BYTES {
-            return Err(());
-        }
-        // Build storage key: SHA-256(len_prefix("jti:") || len_prefix(jti_bytes))
-        let mut key_input = Bytes::new(env);
-        for &b in b"jti:" {
-            key_input.push_back(b);
-        }
-        for &b in jti_bytes.as_slice() {
-            key_input.push_back(b);
-        }
-        let jti_key = env.crypto().sha256(&key_input);
-        if env.storage().persistent().has(&jti_key) {
-            return Err(());
-        }
-        // TTL in ledgers: remaining token lifetime / 5 s/ledger + 120 buffer ledgers.
-        let remaining_secs = exp.saturating_sub(now);
-        let ttl_ledgers = ((remaining_secs / 5) as u32)
-            .saturating_add(JTI_TTL_BUFFER_LEDGERS)
-            .max(1);
-        Some((jti_key, ttl_ledgers))
-    } else {
-        None
-    };
+    let jti_store: Option<(soroban_sdk::BytesN<32>, u32)> =
+        if let Some(jti_bytes) = parse_json_jti(&payload_dec) {
+            if jti_bytes.len() > JTI_MAX_BYTES {
+                return Err(());
+            }
+            // Build storage key: SHA-256(len_prefix("jti:") || len_prefix(jti_bytes))
+            let mut key_input = Bytes::new(env);
+            for &b in b"jti:" {
+                key_input.push_back(b);
+            }
+            for &b in jti_bytes.as_slice() {
+                key_input.push_back(b);
+            }
+            let jti_key: BytesN<32> = env.crypto().sha256(&key_input).into();
+            if env.storage().persistent().has(&jti_key) {
+                return Err(());
+            }
+            // TTL in ledgers: remaining token lifetime / 5 s/ledger + 120 buffer ledgers.
+            let remaining_secs = exp.saturating_sub(now);
+            let ttl_ledgers = ((remaining_secs / 5) as u32)
+                .saturating_add(JTI_TTL_BUFFER_LEDGERS)
+                .max(1);
+            Some((jti_key, ttl_ledgers))
+        } else {
+            None
+        };
 
     // iss claim: must be present, non-empty, and must not be whitespace-only
     // or contain ASCII control characters. Normalize by trimming before the
@@ -475,7 +482,10 @@ pub fn verify_sep10_jwt(
         .rev()
         .skip_while(|b| b.is_ascii_whitespace())
         .count();
-    let iss_leading = iss_bytes.iter().take_while(|b| b.is_ascii_whitespace()).count();
+    let iss_leading = iss_bytes
+        .iter()
+        .take_while(|b| b.is_ascii_whitespace())
+        .count();
     if iss_trimmed_len == 0 || (iss_leading >= iss_bytes.len()) {
         return Err(());
     }
@@ -502,7 +512,9 @@ pub fn verify_sep10_jwt(
     // that an invalid token can never poison a JTI needed by a later valid one.
     if let Some((jti_key, ttl_ledgers)) = jti_store {
         env.storage().persistent().set(&jti_key, &true);
-        env.storage().persistent().extend_ttl(&jti_key, ttl_ledgers, ttl_ledgers);
+        env.storage()
+            .persistent()
+            .extend_ttl(&jti_key, ttl_ledgers, ttl_ledgers);
     }
 
     Ok(())
@@ -597,12 +609,12 @@ mod tests {
     extern crate std;
 
     use super::*;
-    use std::format;
-    use std::string::ToString;
     use ed25519_dalek::{Signer, SigningKey};
     use rand::rngs::OsRng;
     use soroban_sdk::testutils::{Address as _, Ledger, LedgerInfo};
     use soroban_sdk::{Address, Env};
+    use std::format;
+    use std::string::ToString;
 
     fn ledger(env: &Env, ts: u64) {
         env.ledger().set(LedgerInfo {
@@ -624,7 +636,9 @@ mod tests {
     fn build_jwt(signing_key: &SigningKey, sub: &str, exp: u64) -> std::string::String {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
         let header = r#"{"alg":"EdDSA","typ":"JWT"}"#;
-        let iat = exp.saturating_sub(MAX_JWT_LIFETIME);
+        // Issue the token comfortably before `exp` but never after the test's
+        // fixed ledger timestamp: `iat` must not be in the future.
+        let iat = 1u64;
         let payload = format!(
             r#"{{"sub":"{}","iat":{},"exp":{},"iss":"https://anchor.example.com"}}"#,
             sub, iat, exp
@@ -674,7 +688,9 @@ mod tests {
     ) -> std::string::String {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
         let header = r#"{"alg":"EdDSA","typ":"JWT"}"#;
-        let iat = exp.saturating_sub(MAX_JWT_LIFETIME);
+        // Issue the token comfortably before `exp` but never after the test's
+        // fixed ledger timestamp: `iat` must not be in the future.
+        let iat = 1u64;
         let mut payload = format!(
             r#"{{"sub":"{}","iat":{},"exp":{},"iss":"https://anchor.example.com""#,
             sub, iat, exp
@@ -702,7 +718,9 @@ mod tests {
     ) -> std::string::String {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
         let header = format!(r#"{{"alg":"{}","typ":"JWT"}}"#, alg);
-        let iat = exp.saturating_sub(MAX_JWT_LIFETIME);
+        // Issue the token comfortably before `exp` but never after the test's
+        // fixed ledger timestamp: `iat` must not be in the future.
+        let iat = 1u64;
         let payload = format!(
             r#"{{"sub":"{}","iat":{},"exp":{},"iss":"https://anchor.example.com"}}"#,
             sub, iat, exp
@@ -718,7 +736,9 @@ mod tests {
     fn build_jwt_no_iss(signing_key: &SigningKey, sub: &str, exp: u64) -> std::string::String {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
         let header = r#"{"alg":"EdDSA","typ":"JWT"}"#;
-        let iat = exp.saturating_sub(MAX_JWT_LIFETIME);
+        // Issue the token comfortably before `exp` but never after the test's
+        // fixed ledger timestamp: `iat` must not be in the future.
+        let iat = 1u64;
         let payload = format!(r#"{{"sub":"{}","iat":{},"exp":{}}}"#, sub, iat, exp);
         let header_b64 = URL_SAFE_NO_PAD.encode(header);
         let payload_b64 = URL_SAFE_NO_PAD.encode(payload);
@@ -878,7 +898,13 @@ mod tests {
 
         let attestor = Address::generate(&env);
         let sub_str: std::string::String = attestor.to_string().to_string();
-        let jwt = build_jwt_full(&signing_key, sub_str.as_str(), 5_000, None, Some("unique-jti-abc"));
+        let jwt = build_jwt_full(
+            &signing_key,
+            sub_str.as_str(),
+            5_000,
+            None,
+            Some("unique-jti-abc"),
+        );
         let token = String::from_str(&env, jwt.as_str());
 
         env.as_contract(&contract_id, || {

@@ -304,6 +304,8 @@ page is the owner of its topic. Link to it rather than repeating its steps.
 | Security-sensitive code (auth, crypto, HTTP, deployment) | [SECURITY_REVIEW_CHECKLIST.md](SECURITY_REVIEW_CHECKLIST.md), [governance-and-security.md](governance-and-security.md) |
 | Service operation | [service-management.md](service-management.md), [RUNBOOK.md](RUNBOOK.md) |
 | Build targets and feature flags | [build-matrix.md](build-matrix.md), [BUILD_TARGETS.md](BUILD_TARGETS.md) |
+| Mock and offline testing fixtures | [mock/README.md](mock/README.md), [build-matrix.md](build-matrix.md) |
+| Finding documentation by topic | [README.md](README.md) |
 
 ## Git Workflow
 

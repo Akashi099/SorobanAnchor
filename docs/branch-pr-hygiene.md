@@ -64,7 +64,7 @@ To validate your branch name before pushing, run:
 
 ### Opening a PR
 
-- The [PR template](.github/pull_request_template.md) is filled in automatically — complete every section.
+- The [PR template](../.github/pull_request_template.md) is filled in automatically — complete every section.
 - Title format: `<type>(<scope>): <subject>` following [Conventional Commits](CONTRIBUTING.md#commit-message-format).
 - Link the issue(s) being addressed using `closes #<number>` in the PR description so they close automatically on merge.
 - Keep PRs focused: one logical change per PR. Split unrelated fixes into separate PRs.

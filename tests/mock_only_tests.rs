@@ -15,16 +15,22 @@ use anchorkit::validate_anchor_domain;
 
 #[test]
 fn mock_jitter_source_returns_seeded_values() {
-    let config = RetryConfig::new(3, 100, 5_000, 2);
+    let config = RetryConfig::new(3, 100, 5_000, 2).unwrap_or_default();
     let mut delays: alloc::vec::Vec<u64> = alloc::vec::Vec::new();
+    let mut js = MockJitterSource::new(alloc::vec![0]);
 
     let _result = retry_with_backoff(
         &config,
         |attempt| -> Result<(), u32> {
-            if attempt < 2 { Err(attempt) } else { Ok(()) }
+            if attempt < 2 {
+                Err(attempt)
+            } else {
+                Ok(())
+            }
         },
         |_| true,
         |ms| delays.push(ms),
+        &mut js,
     );
 
     // Two retries occurred before success on attempt 2
@@ -34,23 +40,27 @@ fn mock_jitter_source_returns_seeded_values() {
 #[test]
 fn mock_jitter_retry_succeeds_on_first_attempt() {
     let config = RetryConfig::default();
+    let mut js = MockJitterSource::new(alloc::vec![0]);
     let result = retry_with_backoff(
         &config,
         |_| -> Result<&str, ()> { Ok("ok") },
         |_| false,
         |_| {},
+        &mut js,
     );
     assert_eq!(result, Ok("ok"));
 }
 
 #[test]
 fn mock_jitter_retry_exhausts_attempts() {
-    let config = RetryConfig::new(3, 0, 0, 1);
+    let config = RetryConfig::new(3, 0, 0, 1).unwrap_or_default();
+    let mut js = MockJitterSource::new(alloc::vec![0]);
     let result = retry_with_backoff(
         &config,
         |_| -> Result<(), u32> { Err(42) },
         |_| true,
         |_| {},
+        &mut js,
     );
     assert_eq!(result, Err(42));
 }

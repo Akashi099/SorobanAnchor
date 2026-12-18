@@ -42,6 +42,8 @@ wasm = []
 #   • mock_price() / mock_firm_quote() — SEP-38 quotes
 #   • mock_anchor_capabilities()
 #
+# Full fixture catalog: docs/mock/README.md
+#
 # Safe to combine with `std`: `--features std,mock-only`
 # Never enable in production binaries.
 mock-only = []

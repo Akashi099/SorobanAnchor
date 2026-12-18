@@ -440,7 +440,7 @@ Notes:
 
 ## Feature Compatibility Matrix
 
-The table below summarizes how features compose, based on `Cargo.toml` and the feature-matrix scripts. "Supported" means the combination is exercised in CI or the matrix scripts; "Compilable" means it builds but is not guaranteed by CI. See [ADR-0002](adr/0002-feature-flags.md) for the rationale.
+The table below summarizes how features compose, based on `Cargo.toml` and the feature-matrix scripts. "Supported" means the combination is exercised in CI or the matrix scripts; "Compilable" means it builds but is not guaranteed by CI. See [ADR-0002](adr/ADR-0002-dual-build-strategy.md) for the rationale.
 
 | Combination | Status | Notes |
 |---|---|---|
@@ -457,7 +457,7 @@ No default feature is changed by this document; `default = ["std"]` remains in e
 
 ## See Also
 
-- [ADR-0002: Feature Flags](adr/0002-feature-flags.md)
+- [ADR-0002: Dual-Build Strategy](adr/ADR-0002-dual-build-strategy.md)
 - [Cargo Features Documentation](https://doc.rust-lang.org/cargo/reference/features.html)
 - [Soroban SDK Rust Docs](https://docs.rs/soroban-sdk/)
 - [Stellar Ecosystem Proposals (SEPs)](https://github.com/stellar/stellar-protocol/tree/master/ecosystem)

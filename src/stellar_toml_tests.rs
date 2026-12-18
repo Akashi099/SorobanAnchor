@@ -1,7 +1,7 @@
 #![cfg(test)]
 
-use alloc::vec;
 use crate::stellar_toml::{fetch_stellar_toml_url, parse_stellar_toml};
+use alloc::vec;
 
 const VALID_TOML: &str = r#"
 NETWORK_PASSPHRASE = "Test SDF Network ; September 2015"
@@ -23,10 +23,22 @@ issuer = "native"
 #[test]
 fn test_parse_valid_toml_extracts_all_fields() {
     let parsed = parse_stellar_toml(VALID_TOML).unwrap();
-    assert_eq!(parsed.transfer_server.as_deref(), Some("https://api.example.com"));
-    assert_eq!(parsed.transfer_server_sep0024.as_deref(), Some("https://api.example.com/sep24"));
-    assert_eq!(parsed.kyc_server.as_deref(), Some("https://kyc.example.com"));
-    assert_eq!(parsed.web_auth_endpoint.as_deref(), Some("https://auth.example.com"));
+    assert_eq!(
+        parsed.transfer_server.as_deref(),
+        Some("https://api.example.com")
+    );
+    assert_eq!(
+        parsed.transfer_server_sep0024.as_deref(),
+        Some("https://api.example.com/sep24")
+    );
+    assert_eq!(
+        parsed.kyc_server.as_deref(),
+        Some("https://kyc.example.com")
+    );
+    assert_eq!(
+        parsed.web_auth_endpoint.as_deref(),
+        Some("https://auth.example.com")
+    );
     assert_eq!(parsed.signing_key.as_deref(), Some("GSIGN123"));
     assert_eq!(parsed.supported_assets, vec!["USDC", "XLM"]);
 }
@@ -42,7 +54,13 @@ fn test_parse_sep_support_flags() {
 #[test]
 fn test_parse_missing_optional_fields_returns_none() {
     let raw = r#"SIGNING_KEY = "GSIGN123""#;
-    let parsed = parse_stellar_toml(raw).unwrap();
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
     assert!(parsed.transfer_server.is_none());
     assert!(parsed.transfer_server_sep0024.is_none());
     assert!(parsed.kyc_server.is_none());
@@ -87,8 +105,17 @@ TRANSFER_SERVER = "https://api.example.com"
 # Another comment
 SIGNING_KEY = "GSIGN123"
 "#;
-    let parsed = parse_stellar_toml(raw).unwrap();
-    assert_eq!(parsed.transfer_server.as_deref(), Some("https://api.example.com"));
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
+    assert_eq!(
+        parsed.transfer_server.as_deref(),
+        Some("https://api.example.com")
+    );
     assert_eq!(parsed.signing_key.as_deref(), Some("GSIGN123"));
 }
 
@@ -101,7 +128,13 @@ code = "USDC"
 [[CURRENCIES]]
 code = "USDC"
 "#;
-    let parsed = parse_stellar_toml(raw).unwrap();
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
     assert_eq!(parsed.supported_assets.len(), 1);
 }
 
@@ -150,7 +183,13 @@ code = "ALSO_NOT_AN_ASSET"
 code = "USDC"
 issuer = "GABC123"
 "#;
-    let parsed = parse_stellar_toml(raw).unwrap();
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
     assert_eq!(parsed.supported_assets, vec!["USDC"]);
     assert_eq!(parsed.currencies.len(), 1);
     assert_eq!(parsed.currencies[0].code, "USDC");
@@ -168,7 +207,13 @@ status = "live"
 [[CURRENCIES]]
 code = "EURC"
 "#;
-    let parsed = parse_stellar_toml(raw).unwrap();
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
     assert_eq!(parsed.currencies.len(), 2);
 
     let usdc = parsed.find_currency("USDC").unwrap();
@@ -208,7 +253,13 @@ fn test_currency_without_issuer_still_parses() {
 [[CURRENCIES]]
 code = "USDC"
 "#;
-    let parsed = parse_stellar_toml(raw).unwrap();
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
     assert_eq!(parsed.currencies.len(), 1);
     assert!(parsed.currencies[0].issuer.is_none());
 }
@@ -220,7 +271,13 @@ fn test_currency_valid_issuer_still_parses() {
 code = "USDC"
 issuer = "GAISSUER"
 "#;
-    let parsed = parse_stellar_toml(raw).unwrap();
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
     assert_eq!(parsed.currencies[0].issuer.as_deref(), Some("GAISSUER"));
 }
 
@@ -238,7 +295,13 @@ TRANSFER_SERVER = "https://api.example.com"
 KYC_SERVER = "https://api.example.com"
 WEB_AUTH_ENDPOINT = "https://auth.example.com"
 "#;
-    let parsed = parse_stellar_toml(raw).unwrap();
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
     let endpoints = parsed.discovered_endpoints();
     assert_eq!(
         endpoints,
@@ -257,7 +320,10 @@ fn test_discovered_endpoints_preserves_order_and_labels_when_unique() {
         endpoints,
         vec![
             ("TRANSFER_SERVER", "https://api.example.com".to_string()),
-            ("TRANSFER_SERVER_SEP0024", "https://api.example.com/sep24".to_string()),
+            (
+                "TRANSFER_SERVER_SEP0024",
+                "https://api.example.com/sep24".to_string()
+            ),
             ("KYC_SERVER", "https://kyc.example.com".to_string()),
             ("WEB_AUTH_ENDPOINT", "https://auth.example.com".to_string()),
         ]
@@ -280,7 +346,13 @@ status = "test"
 [[CURRENCIES]]
 code = "USDC"
 "#;
-    let parsed = parse_stellar_toml(raw).unwrap();
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
     assert_eq!(parsed.currencies.len(), 1);
     assert_eq!(parsed.currencies[0].code, "USDC");
 }
@@ -292,20 +364,34 @@ NETWORK_PASSPHRASE = "Public Global Stellar Network ; September 2015"
 DIRECT_PAYMENT_SERVER = "https://sep31.example.com"
 ANCHOR_QUOTE_SERVER = "https://sep38.example.com"
 "#;
-    let parsed = parse_stellar_toml(raw).unwrap();
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
     assert_eq!(
         parsed.network_passphrase.as_deref(),
         Some("Public Global Stellar Network ; September 2015")
     );
-    assert_eq!(parsed.direct_payment_server.as_deref(), Some("https://sep31.example.com"));
-    assert_eq!(parsed.anchor_quote_server.as_deref(), Some("https://sep38.example.com"));
+    assert_eq!(
+        parsed.direct_payment_server.as_deref(),
+        Some("https://sep31.example.com")
+    );
+    assert_eq!(
+        parsed.anchor_quote_server.as_deref(),
+        Some("https://sep38.example.com")
+    );
     assert!(parsed.supports_sep31());
     assert!(parsed.supports_sep38());
 }
 
 #[test]
 fn test_additional_sep_endpoints_strict_on_invalid_url() {
-    assert!(parse_stellar_toml(r#"DIRECT_PAYMENT_SERVER = "http://insecure.example.com""#).is_err());
+    assert!(
+        parse_stellar_toml(r#"DIRECT_PAYMENT_SERVER = "http://insecure.example.com""#).is_err()
+    );
     assert!(parse_stellar_toml(r#"ANCHOR_QUOTE_SERVER = "not-a-url""#).is_err());
 }
 
@@ -339,7 +425,13 @@ fn test_incomplete_but_acceptable_self_hosted_toml() {
 # Self-hosted anchor, SEP-24 only
 TRANSFER_SERVER_SEP0024 = "https://self.example.com/sep24"
 "#;
-    let parsed = parse_stellar_toml(raw).unwrap();
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
     assert!(parsed.supports_sep24());
     assert!(!parsed.supports_sep6());
     assert!(!parsed.supports_sep10());
@@ -362,10 +454,19 @@ TRANSFER_SERVER = "https://api.example.com"
 code = "USDC"
 KYC_SERVER = "https://kyc.example.com"
 "#;
-    let parsed = parse_stellar_toml(raw).unwrap();
+    let result = parse_stellar_toml(raw);
+    assert!(
+        result.is_ok(),
+        "minimal toml should parse, got: {:?}",
+        result
+    );
+    let parsed = result.unwrap();
     assert_eq!(parsed.supported_assets, vec!["USDC"]);
     // Root-level endpoint declared before the table is parsed.
-    assert_eq!(parsed.transfer_server.as_deref(), Some("https://api.example.com"));
+    assert_eq!(
+        parsed.transfer_server.as_deref(),
+        Some("https://api.example.com")
+    );
     // The KYC_SERVER line is scoped to the currency table and ignored, not
     // promoted to a top-level field.
     assert!(parsed.kyc_server.is_none());
@@ -375,11 +476,9 @@ KYC_SERVER = "https://kyc.example.com"
 // Resilient discovery tests (issue #289)
 // ---------------------------------------------------------------------------
 
-use crate::stellar_toml::{
-    fetch_stellar_toml_with_retry, StellarTomlFetchConfig,
-};
-use crate::retry::{MockJitterSource, RetryConfig};
 use crate::errors::AnchorKitError;
+use crate::retry::{MockJitterSource, RetryConfig};
+use crate::stellar_toml::{fetch_stellar_toml_with_retry, StellarTomlFetchConfig};
 
 const MINIMAL_TOML: &str = r#"NETWORK_PASSPHRASE = "Test SDF Network ; September 2015""#;
 
@@ -411,7 +510,7 @@ fn test_fetch_succeeds_on_first_attempt() {
 #[test]
 fn test_fetch_succeeds_after_one_transient_failure() {
     let config = StellarTomlFetchConfig {
-        retry: RetryConfig::new(3, 0, 0, 1),
+        retry: RetryConfig::new(3, 0, 1, 1).unwrap(),
         fallback_hosts: vec![],
     };
     let mut js = MockJitterSource::new(vec![0u64; 10]);
@@ -446,7 +545,7 @@ fn test_fetch_succeeds_after_one_transient_failure() {
 #[test]
 fn test_fallback_host_used_when_primary_fails() {
     let config = StellarTomlFetchConfig {
-        retry: RetryConfig::new(2, 0, 0, 1),
+        retry: RetryConfig::new(2, 0, 1, 1).unwrap(),
         fallback_hosts: vec!["https://mirror.example.com".into()],
     };
     let mut js = MockJitterSource::new(vec![0u64; 20]);
@@ -479,7 +578,7 @@ fn test_fallback_host_used_when_primary_fails() {
 #[test]
 fn test_all_hosts_fail_returns_error() {
     let config = StellarTomlFetchConfig {
-        retry: RetryConfig::new(2, 0, 0, 1),
+        retry: RetryConfig::new(2, 0, 1, 1).unwrap(),
         fallback_hosts: vec!["https://fallback1.example.com".into()],
     };
     let mut js = MockJitterSource::new(vec![0u64; 20]);
@@ -505,7 +604,7 @@ fn test_all_hosts_fail_returns_error() {
 #[test]
 fn test_primary_tried_before_fallback() {
     let config = StellarTomlFetchConfig {
-        retry: RetryConfig::new(3, 0, 0, 1),
+        retry: RetryConfig::new(3, 0, 1, 1).unwrap(),
         fallback_hosts: vec!["https://fallback.example.com".into()],
     };
     let mut js = MockJitterSource::new(vec![0u64; 10]);
@@ -526,7 +625,10 @@ fn test_primary_tried_before_fallback() {
     .unwrap();
 
     assert_eq!(result.used_fallback, false);
-    assert!(!fallback_called, "fallback should not be called when primary succeeds");
+    assert!(
+        !fallback_called,
+        "fallback should not be called when primary succeeds"
+    );
 }
 
 /// Multiple fallback hosts are tried in order; the first one that succeeds
@@ -534,7 +636,7 @@ fn test_primary_tried_before_fallback() {
 #[test]
 fn test_multiple_fallbacks_tried_in_order() {
     let config = StellarTomlFetchConfig {
-        retry: RetryConfig::new(1, 0, 0, 1),
+        retry: RetryConfig::new(1, 0, 1, 1).unwrap(),
         fallback_hosts: vec![
             "https://fallback1.example.com".into(),
             "https://fallback2.example.com".into(),
@@ -589,7 +691,10 @@ fn test_invalid_primary_domain_returns_error() {
     );
 
     assert!(result.is_err(), "invalid domain should return error");
-    assert!(!fetch_called, "fetch should not be called for invalid domain");
+    assert!(
+        !fetch_called,
+        "fetch should not be called for invalid domain"
+    );
 }
 
 /// The sleep callback is invoked between retries (not on the first attempt
@@ -597,7 +702,7 @@ fn test_invalid_primary_domain_returns_error() {
 #[test]
 fn test_sleep_called_between_retries_on_failure() {
     let config = StellarTomlFetchConfig {
-        retry: RetryConfig::new(3, 50, 5_000, 2),
+        retry: RetryConfig::new(3, 50, 5_000, 2).unwrap(),
         fallback_hosts: vec![],
     };
     let mut js = MockJitterSource::new(vec![0u64; 10]);
