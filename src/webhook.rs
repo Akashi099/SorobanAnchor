@@ -913,7 +913,9 @@ where
                 match http_post(&config.endpoint_url, payload, sig_ref, attempt_trace) {
                     Ok(s) if s < 400 => return Ok(()),
                     Ok(s) => (s, format!("HTTP {s}")),
-                    Err(e) => (0, e),
+                    // A transport may echo the URL, credentials, or payload in
+                    // its error. Only a fixed diagnostic is safe to publish.
+                    Err(_) => (0, "transport error (details redacted)".to_string()),
                 };
             #[cfg(feature = "std")]
             std::eprintln!(
@@ -1595,5 +1597,34 @@ mod tests {
         
         // Second nonce should be rejected (was evicted)
         assert!(tracker.check_and_record("nonce2", 4000));
+    }
+
+    #[test]
+    fn transport_diagnostics_redact_payload_credentials_and_injected_lines() {
+        let payload = r#"{"token":"synthetic-token","customer":"synthetic-customer"}"#;
+        let transport_error = format!(
+            "{} password=synthetic-password\nforged log entry", payload
+        );
+        let mut dlq = BTreeMap::new();
+        let trace = TraceContext::root_from_seed("synthetic-redaction");
+        let error = deliver_webhook_traced(
+            &make_config(2), payload, &trace, &mut dlq,
+            |_, body, _, _| {
+                assert_eq!(body, payload, "delivery must retain the original payload");
+                Err(transport_error.clone())
+            },
+            |_| {}, || 1000,
+        ).unwrap_err();
+        let shown = format!("{:?}", error);
+        let entry = &dlq["test-key"][0];
+        assert_eq!(entry.payload, payload, "DLQ must retain the replay payload");
+        assert_eq!(entry.last_status_code, 0);
+        assert_eq!(entry.attempts_made, 2);
+        assert_eq!(entry.last_error, "transport error (details redacted)");
+        assert!(shown.contains(trace.trace_id()));
+        for secret in ["synthetic-token", "synthetic-customer", "synthetic-password", "forged log entry"] {
+            assert!(!shown.contains(secret), "diagnostic leaked {secret}");
+            assert!(!entry.last_error.contains(secret));
+        }
     }
 }

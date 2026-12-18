@@ -413,4 +413,52 @@ mod tests {
         assert_eq!(calls, 0, "operation must not be invoked when budget is already exhausted");
         assert_eq!(budget.consumed(), 3, "consumed count must not change after exhaustion");
     }
+
+    #[test]
+    fn exhaustion_returns_last_failure_without_sleeping_again() {
+        let mut budget = RetryBudget::new("synthetic-budget", 3);
+        let mut attempts = alloc::vec::Vec::new();
+        let mut sleeps = alloc::vec::Vec::new();
+        let result = execute_with_budget(
+            &mut budget,
+            |attempt| { attempts.push(attempt); Err::<(), _>("last failure") },
+            |_| true,
+            |delay| sleeps.push(delay),
+            |_| panic!("a final operation failure must be preserved"),
+            |attempt| 10 * (u64::from(attempt) + 1),
+        );
+        assert_eq!(result, Err("last failure"));
+        assert_eq!(attempts, vec![0, 1, 2]);
+        assert_eq!(sleeps, vec![10, 20]);
+        assert_eq!(budget.consumed(), 3);
+        for _ in 0..2 {
+            assert_eq!(budget.consume(), Err(BudgetExhaustedError {
+                request_id: "synthetic-budget".into(),
+                max_attempts: 3,
+            }));
+            assert_eq!(budget.remaining(), 0);
+            assert_eq!(budget.consumed(), 3);
+        }
+    }
+
+    #[test]
+    fn preconsumed_budget_uses_only_remaining_attempts() {
+        let mut budget = RetryBudget::new("synthetic-partial", 3);
+        assert_eq!(budget.consume(), Ok(0));
+        let mut attempts = alloc::vec::Vec::new();
+        let result = execute_with_budget(
+            &mut budget,
+            |attempt| {
+                attempts.push(attempt);
+                if attempt == 2 { Ok(()) } else { Err("retry") }
+            },
+            |_| true,
+            |_| {},
+            |_| "exhausted",
+            |_| 0,
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(attempts, vec![1, 2]);
+        assert!(budget.is_exhausted());
+    }
 }
