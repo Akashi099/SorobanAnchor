@@ -122,6 +122,10 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 extern crate alloc;
 
+// Compile these utility API checks in the actual no_std WASM configuration.
+#[cfg(all(not(feature = "std"), feature = "wasm"))]
+mod no_std_compile_tests;
+
 // ── Core modules (all build variants) ────────────────────────────────────────
 pub mod deterministic_hash;
 pub mod domain_validator;
@@ -255,6 +259,7 @@ pub use contract::{
 pub use transaction_state_tracker::{TransactionState, TransactionStateRecord, RecoveryMetadata, OptRecovery};
 pub use transaction_state_tracker::{StorageBudgetMonitor, TransactionStateTracker};
 pub use transaction_state_tracker::TransactionSummary;
+#[cfg(not(feature = "wasm"))]
 pub use url_normalizer::{normalize_url, normalize_and_validate, extract_hostname, UrlFilterPolicy, UrlFilterEntry};
 pub use cache_governance::{CachePolicy, CachePolicySet, CacheEntryType, CacheGovernanceConfig};
 
