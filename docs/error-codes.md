@@ -19,7 +19,7 @@ migration in the PR for maintainer review under the existing
 current compatibility expectation, not an additional release or semver promise.
 Update this reference and affected constructor/call-site tests together; do not
 silently refresh assertions to hide a mapping change. Consult the
-[API snapshot guidance](api-contract-snapshots.md#6-what-counts-as-a-breaking-change),
+[API snapshot guidance](api-contract-snapshots.md#7--what-counts-as-a-breaking-change),
 but also review numeric values and behavior directly.
 
 Exact regression coverage in
@@ -31,6 +31,59 @@ includes `replay_attack_round_trips_through_u32`,
 [`src/errors.rs`](../src/errors.rs), `test_no_duplicate_discriminants` and
 `test_named_constructors` cover uniqueness and constructor behavior. Extend the
 relevant regression coverage for additions or intentional mapping changes.
+
+## Migration policy
+
+This policy describes how `ErrorCode` values are added, retired, and renamed.
+It applies the [compatibility expectations](#compatibility-expectations) above.
+The numeric value is the stable contract. The Rust variant name and the
+`message` text are not.
+
+| Change | Allowed? | Client impact | Required in the PR |
+| --- | --- | --- | --- |
+| Add a new code in an unused value | Yes | None for existing handling. Clients should treat unknown codes as a generic failure | Variant in [`src/errors.rs`](../src/errors.rs), a row in this page, and a regression test |
+| Clarify `message` or `context` text | Yes | None. Clients must not parse text | Update the message column of this page |
+| Rename a Rust variant, keeping its value | Breaking for Rust callers only | Code that names the variant stops compiling. The on-chain numeric code is unchanged | Breaking-change approval (see below) and an updated row in this page |
+| Change which code an operation returns | Breaking | Client branches on the old code stop matching | Breaking-change approval, with the old code, new code, and affected operations listed in the PR |
+| Retire a code (stop raising it) | Yes, but keep the variant | Clients that handle the code keep compiling. The branch no longer fires | Keep the variant and its value, and note in this page that the code is no longer raised |
+| Delete a variant | Breaking | Rust callers that match on it stop compiling | Breaking-change approval. The numeric value stays reserved |
+| Renumber a variant or reuse a value | Not allowed | Clients would map an old value to a different error | Not applicable |
+
+### Removals and reserved values
+
+A numeric value that has ever been assigned is never assigned to a different
+error, even after its variant is deleted. Reuse would make an old client read a
+new failure as the old one. Keep a retired code's row in this page and mark it
+as no longer raised, so the value stays visibly reserved.
+
+### Aliases
+
+`ErrorCode` has no variant aliases: each numeric value has exactly one variant.
+Do not add a second variant with an existing value.
+`test_no_duplicate_discriminants` in [`src/errors.rs`](../src/errors.rs) pins
+the canonical values. The only alias in this module is at the type level:
+`Error` is a backward-compatible alias for `AnchorKitError`, covered by
+`test_type_alias_error_works`. Prefer `AnchorKitError` in new code.
+
+### Breaking-change approval
+
+Breaking changes in the table above follow the existing rules:
+
+- Two maintainer approvals and a 48-hour review window, as set out in
+  [Decision-making](governance-and-security.md#decision-making).
+- A `BREAKING CHANGE:` commit footer, so the change appears under
+  **Breaking Changes** in the changelog
+  ([commit message format](changelog-generation.md#1--commit-message-format)).
+- An API snapshot diff, as described in
+  [What counts as a breaking change](api-contract-snapshots.md#7--what-counts-as-a-breaking-change).
+
+### Past migration
+
+An earlier renumbering resolved conflicting values from parallel branches
+(issue #160). The old-to-new mapping is recorded in the "Discriminant
+changelog" doc comment on `ErrorCode` in [`src/errors.rs`](../src/errors.rs).
+Clients that hard-coded values from before that change must use the canonical
+values listed on this page.
 
 ## Numbering scheme
 

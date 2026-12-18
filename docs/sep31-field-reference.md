@@ -13,8 +13,40 @@ pub fn initiate_sep31_payment(
 ) -> Result<Sep31PaymentResponse, Error>
 ```
 
-Source: `src/sep31.rs`  
+Source: `src/sep31.rs`\
 Tests: `tests/sep31_tests.rs`
+
+---
+
+## Field index
+
+Fields are grouped by what they describe. Each row links to its full rule
+below. Every failure is returned as an `Err` from `initiate_sep31_payment`. The
+numeric codes are listed in [error-codes.md](error-codes.md).
+
+| Topic | Field | Required? | Normalization | Error on invalid input |
+| --- | --- | --- | --- | --- |
+| Sender | [`sender`](#sender) | Yes | Stored verbatim | `InvalidTransactionIntent` (9) |
+| Receiving account | [`stellar_account_id`](#stellar_account_id) | Yes | Stored verbatim | `ValidationError` (15) |
+| Receiving account | [`stellar_memo`, `stellar_memo_type`](#stellar_memo-and-stellar_memo_type) | No, but validated as a pair | Stored verbatim | `InvalidTransactionIntent` (9) for a bad pair, `ValidationError` (15) for a memo over 256 bytes |
+| Amount | [`amount`](#amount) | No | Stored verbatim | `ValidationError` (15) |
+| Amount | [`asset_code`](#asset_code) | No | Uppercased; `native` kept lowercase | `InvalidAssetCode` (53) |
+| Payment tracking | [`id`](#id) | Yes | Stored verbatim | `InvalidTransactionIntent` (9) if blank, `ValidationError` (15) if over 64 characters |
+| Payment tracking | [`idempotency_key`](#idempotency_key) | No | Stored verbatim | `ValidationError` (15) |
+
+Some SEP-31 topics have no field in `RawSep31PaymentResponse`:
+
+| Topic | Not handled | Where it is described |
+| --- | --- | --- |
+| Receiver identity | No receiver party identifier or receiver KYC fields. `stellar_account_id` is the Stellar account that receives the payment, not the receiving customer | [Out of scope](#out-of-scope) |
+| Fees | No fee fields. `amount` is the amount of the sending asset only | Not normalized for SEP-31 |
+| Status | No status field. Status values come from the shared `TransactionStatus` enum | [Supported status values](#supported-status-values) |
+
+Related guides: [asset-code-normalization.md](asset-code-normalization.md)
+(the `asset_code` rules), [sep6-status-normalization.md](sep6-status-normalization.md)
+(how status strings are normalized), and
+[stellar-toml-discovery.md](stellar-toml-discovery.md) (how SEP-31 support is
+detected from `stellar.toml`).
 
 ---
 
@@ -24,8 +56,8 @@ Tests: `tests/sep31_tests.rs`
 
 #### `id`
 
-**Type:** `String`  
-**Constraint:** Non-empty (after `trim()`), at most 64 characters.  
+**Type:** `String`\
+**Constraint:** Non-empty (after `trim()`), at most 64 characters.\
 **Normalization:** Stored verbatim — no case change or other transform.
 
 | Input | Result |
@@ -39,7 +71,7 @@ Tests: `tests/sep31_tests.rs`
 
 #### `stellar_account_id`
 
-**Type:** `String`  
+**Type:** `String`\
 **Constraint:** Must pass `validate_stellar_account_id` (implemented in
 `src/response_validator.rs`). This checks the Ed25519 Stellar account format —
 a 56-character base32 string beginning with `G`.
@@ -53,8 +85,8 @@ a 56-character base32 string beginning with `G`.
 
 #### `sender`
 
-**Type:** `String`  
-**Constraint:** Non-empty after `trim()`.  
+**Type:** `String`\
+**Constraint:** Non-empty after `trim()`.\
 **Normalization:** Stored verbatim.
 
 | Input | Result |
@@ -92,11 +124,11 @@ Both fields are optional, but they are validated as a **pair**:
 
 #### `amount`
 
-**Type:** `Option<String>`  
+**Type:** `Option<String>`\
 **Constraint:** When present, must be a syntactically valid positive decimal.
 The grammar is:
 
-```
+```text
 positive-decimal = 1*DIGIT [ "." 1*DIGIT ]
 ```
 
@@ -119,9 +151,9 @@ Negative values and zero are rejected.
 
 #### `asset_code`
 
-**Type:** `Option<String>`  
+**Type:** `Option<String>`\
 **Constraint:** When present, must satisfy `normalize_asset_code`
-(`src/errors.rs`): non-empty, at most 12 ASCII alphanumeric characters.  
+(`src/errors.rs`): non-empty, at most 12 ASCII alphanumeric characters.\
 **Normalization:** Uppercased. The reserved keyword `"native"` (case-insensitive)
 is preserved in lowercase.
 
@@ -139,7 +171,7 @@ is preserved in lowercase.
 
 #### `idempotency_key`
 
-**Type:** `Option<String>`  
+**Type:** `Option<String>`\
 **Constraint:** When present, must be non-empty, at most 64 characters, and
 contain only printable ASCII characters or spaces (no control characters or
 null bytes).
