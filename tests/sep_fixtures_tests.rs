@@ -7,7 +7,10 @@
 
 mod sep_fixtures_tests {
     use anchorkit::mock::*;
-    use anchorkit::{initiate_deposit, initiate_withdrawal, sep24, sep38, TransactionStatus};
+    use anchorkit::{
+        fetch_transaction_status, initiate_deposit, initiate_withdrawal, sep24, sep38, ErrorCode,
+        TransactionKind, TransactionStatus,
+    };
 
     // ── SEP-6 Fixtures ────────────────────────────────────────────────────
 
@@ -17,6 +20,7 @@ mod sep_fixtures_tests {
         let deposit = initiate_deposit(raw).expect("minimal deposit must parse");
         assert_eq!(deposit.transaction_id, "minimal-txn-001");
         assert_eq!(deposit.how, "Send funds");
+        assert_eq!(deposit.status, TransactionStatus::Pending);
     }
 
     #[test]
@@ -28,6 +32,10 @@ mod sep_fixtures_tests {
         assert!(deposit.extra_info.is_some());
         assert!(deposit.min_amount.is_some());
         assert!(deposit.max_amount.is_some());
+        assert_eq!(deposit.status, TransactionStatus::PendingExternal);
+        assert_eq!(deposit.clawback_enabled, Some(true));
+        assert_eq!(deposit.stellar_memo_type.as_deref(), Some("hash"));
+        assert_eq!(deposit.asset_code.as_deref(), Some("USDC"));
     }
 
     #[test]
@@ -51,6 +59,7 @@ mod sep_fixtures_tests {
         let raw = mock_withdrawal_response_minimal();
         let withdrawal = initiate_withdrawal(raw).expect("minimal withdrawal must parse");
         assert_eq!(withdrawal.transaction_id, "withdraw-min-001");
+        assert_eq!(withdrawal.status, TransactionStatus::Pending);
     }
 
     #[test]
@@ -61,30 +70,31 @@ mod sep_fixtures_tests {
         assert!(withdrawal.memo.is_some());
         assert!(withdrawal.min_amount.is_some());
         assert!(withdrawal.max_amount.is_some());
+        assert_eq!(withdrawal.status, TransactionStatus::PendingAnchor);
     }
 
     #[test]
     fn test_sep6_transaction_pending() {
         let raw = mock_transaction_response_pending();
-        let tx = anchorkit::get_transaction_status(raw).expect("pending tx must parse");
+        let tx = fetch_transaction_status(raw).expect("pending tx must parse");
         assert_eq!(tx.transaction_id, MOCK_TXN_ID);
-        assert_eq!(tx.status, "pending_external");
+        assert_eq!(tx.status, TransactionStatus::PendingExternal);
     }
 
     #[test]
     fn test_sep6_transaction_completed() {
         let raw = mock_transaction_response_completed();
-        let tx = anchorkit::get_transaction_status(raw).expect("completed tx must parse");
+        let tx = fetch_transaction_status(raw).expect("completed tx must parse");
         assert_eq!(tx.transaction_id, MOCK_TXN_ID);
-        assert_eq!(tx.status, "completed");
+        assert_eq!(tx.status, TransactionStatus::Completed);
     }
 
     #[test]
     fn test_sep6_transaction_failed() {
         let raw = mock_transaction_response_failed();
-        let tx = anchorkit::get_transaction_status(raw).expect("failed tx must parse");
+        let tx = fetch_transaction_status(raw).expect("failed tx must parse");
         assert_eq!(tx.transaction_id, MOCK_TXN_ID);
-        assert_eq!(tx.status, "error");
+        assert_eq!(tx.status, TransactionStatus::Error);
     }
 
     // ── SEP-24 Fixtures ───────────────────────────────────────────────────
@@ -92,7 +102,8 @@ mod sep_fixtures_tests {
     #[test]
     fn test_sep24_interactive_deposit() {
         let raw = mock_interactive_deposit_response();
-        let interactive = sep24::initiate_interactive_deposit(raw).expect("interactive deposit must parse");
+        let interactive =
+            sep24::initiate_interactive_deposit(raw).expect("interactive deposit must parse");
         assert_eq!(interactive.id, MOCK_TXN_ID_24);
         assert!(interactive.url.contains("sep24"));
     }
@@ -100,7 +111,8 @@ mod sep_fixtures_tests {
     #[test]
     fn test_sep24_interactive_withdrawal() {
         let raw = mock_interactive_withdrawal_response();
-        let interactive = sep24::initiate_interactive_withdrawal(raw).expect("interactive withdrawal must parse");
+        let interactive =
+            sep24::initiate_interactive_withdrawal(raw).expect("interactive withdrawal must parse");
         assert!(interactive.url.contains("withdraw"));
     }
 
@@ -159,7 +171,8 @@ mod sep_fixtures_tests {
     #[test]
     fn test_sep38_firm_quote() {
         let raw = mock_firm_quote();
-        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("firm quote must parse");
+        let quote =
+            sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("firm quote must parse");
         assert_eq!(quote.id, "mock-quote-001");
         assert!(!quote.id.is_empty());
     }
@@ -167,28 +180,34 @@ mod sep_fixtures_tests {
     #[test]
     fn test_sep38_firm_quote_minimal() {
         let raw = mock_firm_quote_minimal();
-        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("minimal quote must parse");
+        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000)
+            .expect("minimal quote must parse");
         assert_eq!(quote.id, "quote-min-001");
     }
 
     #[test]
     fn test_sep38_firm_quote_high_precision() {
         let raw = mock_firm_quote_high_precision();
-        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("high precision quote must parse");
+        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000)
+            .expect("high precision quote must parse");
         assert_eq!(quote.id, "quote-precision-001");
+        assert_eq!(quote.price, "1.123456789");
+        assert_eq!(quote.sell_amount, "1000.123456789");
     }
 
     #[test]
     fn test_sep38_firm_quote_anchor_a() {
         let raw = mock_firm_quote_anchor_a();
-        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("anchor A quote must parse");
+        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000)
+            .expect("anchor A quote must parse");
         assert_eq!(quote.id, "quote-a-001");
     }
 
     #[test]
     fn test_sep38_firm_quote_anchor_b() {
         let raw = mock_firm_quote_anchor_b();
-        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("anchor B quote must parse");
+        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000)
+            .expect("anchor B quote must parse");
         assert_eq!(quote.id, "quote-b-001");
     }
 
@@ -203,8 +222,8 @@ mod sep_fixtures_tests {
         let deposit_b = initiate_deposit(raw_b).expect("anchor B must parse");
 
         // Both should normalize to the same structure
-        assert_eq!(deposit_a.how.is_empty(), false);
-        assert_eq!(deposit_b.how.is_empty(), false);
+        assert!(!deposit_a.how.is_empty());
+        assert!(!deposit_b.how.is_empty());
         // But have different transaction IDs
         assert_ne!(deposit_a.transaction_id, deposit_b.transaction_id);
     }
@@ -214,11 +233,21 @@ mod sep_fixtures_tests {
         let raw_a = mock_firm_quote_anchor_a();
         let raw_b = mock_firm_quote_anchor_b();
 
-        let quote_a = sep38::request_firm_quote(raw_a, MOCK_EXPIRES_AT - 1000).expect("anchor A quote must parse");
-        let quote_b = sep38::request_firm_quote(raw_b, MOCK_EXPIRES_AT - 1000).expect("anchor B quote must parse");
+        let quote_a = sep38::request_firm_quote(raw_a, MOCK_EXPIRES_AT - 1000)
+            .expect("anchor A quote must parse");
+        let quote_b = sep38::request_firm_quote(raw_b, MOCK_EXPIRES_AT - 1000)
+            .expect("anchor B quote must parse");
 
         // Anchor B has better rate (lower price)
-        assert!(quote_b.rate < quote_a.rate);
+        let price_a: f64 = quote_a
+            .price
+            .parse()
+            .expect("anchor A price must be numeric");
+        let price_b: f64 = quote_b
+            .price
+            .parse()
+            .expect("anchor B price must be numeric");
+        assert!(price_b < price_a);
     }
 
     // ── Edge case tests ───────────────────────────────────────────────────
@@ -245,7 +274,8 @@ mod sep_fixtures_tests {
     fn test_sep38_quote_with_very_small_price() {
         let mut raw = mock_firm_quote_minimal();
         raw.price = "0.00001".to_string();
-        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("small price must parse");
+        let quote =
+            sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("small price must parse");
         assert!(!quote.id.is_empty());
     }
 
@@ -253,14 +283,15 @@ mod sep_fixtures_tests {
     fn test_sep38_quote_with_very_large_price() {
         let mut raw = mock_firm_quote_minimal();
         raw.price = "999999.99".to_string();
-        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("large price must parse");
+        let quote =
+            sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("large price must parse");
         assert!(!quote.id.is_empty());
     }
 
     #[test]
     fn test_sep24_transaction_with_missing_optional_fields() {
         let raw = mock_sep24_transaction_minimal();
-        let tx = sep24::get_sep24_transaction_status(raw).expect("minimal sep24 must parse");
+        let tx = sep24::fetch_sep24_transaction_status(raw).expect("minimal sep24 must parse");
         assert!(tx.more_info_url.is_none());
         assert!(tx.stellar_transaction_id.is_none());
         assert!(tx.asset_code.is_none());
@@ -268,20 +299,27 @@ mod sep_fixtures_tests {
 
     #[test]
     fn test_sep6_transaction_status_values() {
-        let statuses = vec![
-            "pending_external",
-            "pending_anchor",
-            "pending_user_transfer_start",
-            "pending_user_transfer_complete",
-            "completed",
-            "error",
+        // (raw anchor status, canonical TransactionStatus)
+        let statuses: &[(&str, TransactionStatus)] = &[
+            ("pending_external", TransactionStatus::PendingExternal),
+            ("pending_anchor", TransactionStatus::PendingAnchor),
+            (
+                "pending_user_transfer_start",
+                TransactionStatus::PendingUser,
+            ),
+            (
+                "pending_user_transfer_complete",
+                TransactionStatus::PendingUser,
+            ),
+            ("completed", TransactionStatus::Completed),
+            ("error", TransactionStatus::Error),
         ];
 
-        for status in statuses {
+        for (status, expected) in statuses {
             let mut raw = mock_transaction_response_pending();
             raw.status = status.to_string();
-            let tx = anchorkit::get_transaction_status(raw).expect(&format!("status {} must parse", status));
-            assert_eq!(tx.status, status);
+            let tx = fetch_transaction_status(raw).expect("status fixture must parse");
+            assert_eq!(tx.status, *expected, "status '{}' must normalize", status);
         }
     }
 
@@ -290,25 +328,25 @@ mod sep_fixtures_tests {
     #[test]
     fn test_sep6_transaction_pending_anchor() {
         let raw = mock_transaction_response_pending_anchor();
-        let tx = anchorkit::get_transaction_status(raw).expect("pending_anchor tx must parse");
-        assert_eq!(tx.status, "pending_anchor");
-        assert_eq!(tx.kind, "withdrawal");
+        let tx = fetch_transaction_status(raw).expect("pending_anchor tx must parse");
+        assert_eq!(tx.status, TransactionStatus::PendingAnchor);
+        assert_eq!(tx.kind, TransactionKind::Withdrawal);
     }
 
     #[test]
     fn test_sep6_transaction_pending_user_transfer_complete() {
         let raw = mock_transaction_response_pending_user_transfer_complete();
-        let tx = anchorkit::get_transaction_status(raw).expect("pending_user_transfer_complete must parse");
-        assert_eq!(tx.status, "pending_user_transfer_complete");
-        assert_eq!(tx.kind, "deposit");
+        let tx = fetch_transaction_status(raw).expect("pending_user_transfer_complete must parse");
+        assert_eq!(tx.status, TransactionStatus::PendingUser);
+        assert_eq!(tx.kind, TransactionKind::Deposit);
         assert!(tx.amount_out.is_none());
     }
 
     #[test]
     fn test_sep6_transaction_expired() {
         let raw = mock_transaction_response_expired();
-        let tx = anchorkit::get_transaction_status(raw).expect("expired tx must parse");
-        assert_eq!(tx.status, "expired_transaction");
+        let tx = fetch_transaction_status(raw).expect("expired tx must parse");
+        assert_eq!(tx.status, TransactionStatus::Expired);
         assert!(tx.amount_in.is_none());
         assert!(tx.amount_out.is_none());
     }
@@ -326,21 +364,23 @@ mod sep_fixtures_tests {
     fn test_sep6_withdrawal_completed() {
         let raw = mock_withdrawal_response_completed();
         let withdrawal = initiate_withdrawal(raw).expect("completed withdrawal must parse");
-        assert_eq!(withdrawal.status, Some("completed".to_string()));
+        assert_eq!(withdrawal.status, TransactionStatus::Completed);
         assert_eq!(withdrawal.transaction_id, "withdraw-complete-001");
     }
 
     #[test]
     fn test_sep24_transaction_pending_anchor() {
         let raw = mock_sep24_transaction_pending_anchor();
-        let tx = sep24::fetch_sep24_transaction_status(raw).expect("pending_anchor sep24 tx must parse");
+        let tx =
+            sep24::fetch_sep24_transaction_status(raw).expect("pending_anchor sep24 tx must parse");
         assert_eq!(tx.status, TransactionStatus::PendingAnchor);
     }
 
     #[test]
     fn test_sep24_transaction_pending_user_transfer_complete() {
         let raw = mock_sep24_transaction_pending_user_transfer_complete();
-        let tx = sep24::fetch_sep24_transaction_status(raw).expect("pending_user_transfer_complete must parse");
+        let tx = sep24::fetch_sep24_transaction_status(raw)
+            .expect("pending_user_transfer_complete must parse");
         assert_eq!(tx.id, "sep24-pending-user-transfer-001");
     }
 
@@ -349,6 +389,7 @@ mod sep_fixtures_tests {
         let raw = mock_sep24_transaction_expired();
         let tx = sep24::fetch_sep24_transaction_status(raw).expect("expired sep24 tx must parse");
         assert_eq!(tx.id, "sep24-expired-001");
+        assert_eq!(tx.status, TransactionStatus::Expired);
         assert!(tx.more_info_url.is_none());
     }
 
@@ -365,57 +406,58 @@ mod sep_fixtures_tests {
     fn test_sep38_firm_quote_expired() {
         let raw = mock_firm_quote_expired();
         // Use a timestamp after the quote expires
-        let now = 1609459201;
-        let result = sep38::request_firm_quote(raw, now);
-        // Depending on implementation, this might error or mark as expired
-        assert!(result.is_ok() || result.is_err());
+        let now = 1_609_459_201;
+        let err = sep38::request_firm_quote(raw, now).expect_err("expired quote must be rejected");
+        assert_eq!(err.code, ErrorCode::StaleQuote);
     }
 
     // ── Malformed-input error category tests (#1466) ──────────────────────
     //
-    // These assert the stable public error code/category (see
-    // docs/error-codes.md) rather than brittle full error strings.
+    // These assert the stable public error code (see docs/error-codes.md)
+    // rather than brittle full error strings.
 
     #[test]
-    fn test_sep6_deposit_missing_transaction_id_errors_with_missing_field() {
+    fn test_sep6_deposit_missing_transaction_id_errors_with_invalid_intent() {
         let mut raw = mock_deposit_response_minimal();
-        raw.id = String::new();
+        raw.transaction_id = String::new();
         let err = initiate_deposit(raw).expect_err("empty transaction id must be rejected");
-        assert_eq!(err.code(), anchorkit::ErrorCode::MissingField);
+        assert_eq!(err.code, ErrorCode::InvalidTransactionIntent);
     }
 
     #[test]
-    fn test_sep24_transaction_invalid_status_errors_with_invalid_status() {
+    fn test_sep24_transaction_unknown_status_maps_to_error_variant() {
         let mut raw = mock_sep24_transaction_minimal();
         raw.status = "not_a_real_status".to_string();
-        let err = sep24::fetch_sep24_transaction_status(raw)
-            .expect_err("unknown status must be rejected");
-        assert_eq!(err.code(), anchorkit::ErrorCode::InvalidStatus);
+        let tx = sep24::fetch_sep24_transaction_status(raw)
+            .expect("unknown status must parse, not be rejected");
+        assert_eq!(tx.status, TransactionStatus::Error);
     }
 
     #[test]
-    fn test_sep38_firm_quote_invalid_price_errors_with_invalid_amount() {
+    fn test_sep38_firm_quote_invalid_price_errors_with_invalid_quote() {
         let mut raw = mock_firm_quote_minimal();
         raw.price = "not-a-number".to_string();
         let err = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000)
             .expect_err("non-numeric price must be rejected");
-        assert_eq!(err.code(), anchorkit::ErrorCode::InvalidAmount);
+        assert_eq!(err.code, ErrorCode::InvalidQuote);
     }
 
     #[test]
     fn test_sep38_firm_quote_large_amounts() {
         let raw = mock_firm_quote_large_amounts();
-        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("large amounts quote must parse");
+        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000)
+            .expect("large amounts quote must parse");
         assert_eq!(quote.id, "quote-large-001");
-        assert_eq!(quote.sell_amount_str, "10000000");
+        assert_eq!(quote.sell_amount, "10000000");
     }
 
     #[test]
     fn test_sep38_firm_quote_small_amounts() {
         let raw = mock_firm_quote_small_amounts();
-        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000).expect("small amounts quote must parse");
+        let quote = sep38::request_firm_quote(raw, MOCK_EXPIRES_AT - 1000)
+            .expect("small amounts quote must parse");
         assert_eq!(quote.id, "quote-small-001");
-        assert_eq!(quote.sell_amount_str, "0.01");
+        assert_eq!(quote.sell_amount, "0.01");
     }
 
     #[test]
@@ -424,7 +466,7 @@ mod sep_fixtures_tests {
         let price = sep38::fetch_prices(raw).expect("crypto pair price must parse");
         assert_eq!(price.buy_asset, "BTC");
         assert_eq!(price.sell_asset, "ETH");
-        assert_eq!(price.rate_str, "15.5");
+        assert_eq!(price.price, "15.5");
     }
 
     // ── Realistic integration flow tests ──────────────────────────────────
@@ -432,18 +474,19 @@ mod sep_fixtures_tests {
     #[test]
     fn test_realistic_sep6_deposit_flow() {
         // User initiates deposit
-        let deposit = initiate_deposit(mock_deposit_response()).expect("initial deposit must parse");
+        let deposit =
+            initiate_deposit(mock_deposit_response()).expect("initial deposit must parse");
         assert_eq!(deposit.transaction_id, MOCK_TXN_ID);
 
         // Poll for status: still pending
-        let status = anchorkit::get_transaction_status(mock_transaction_response_pending())
+        let status = fetch_transaction_status(mock_transaction_response_pending())
             .expect("pending status must parse");
-        assert_eq!(status.status, "pending_external");
+        assert_eq!(status.status, TransactionStatus::PendingExternal);
 
         // Poll again: now completed
-        let completed = anchorkit::get_transaction_status(mock_transaction_response_completed())
+        let completed = fetch_transaction_status(mock_transaction_response_completed())
             .expect("completed status must parse");
-        assert_eq!(completed.status, "completed");
+        assert_eq!(completed.status, TransactionStatus::Completed);
     }
 
     #[test]
@@ -454,8 +497,10 @@ mod sep_fixtures_tests {
         assert_eq!(interactive.id, MOCK_TXN_ID_24);
 
         // Poll: user hasn't started transfer
-        let status = sep24::fetch_sep24_transaction_status(mock_sep24_transaction_pending_user_transfer_complete())
-            .expect("pending status must parse");
+        let status = sep24::fetch_sep24_transaction_status(
+            mock_sep24_transaction_pending_user_transfer_complete(),
+        )
+        .expect("pending status must parse");
         assert_eq!(status.id, "sep24-pending-user-transfer-001");
 
         // Poll: transfer complete
@@ -467,10 +512,8 @@ mod sep_fixtures_tests {
     #[test]
     fn test_realistic_sep38_quote_lifecycle() {
         // Request quote
-        let quote = sep38::request_firm_quote(
-            mock_firm_quote(),
-            MOCK_EXPIRES_AT - 3600,
-        ).expect("initial quote must parse");
+        let quote = sep38::request_firm_quote(mock_firm_quote(), MOCK_EXPIRES_AT - 3600)
+            .expect("initial quote must parse");
         assert_eq!(quote.id, "mock-quote-001");
 
         // Check expiry (not yet expired)
@@ -490,15 +533,18 @@ mod sep_fixtures_tests {
 
         let mut raw_hash = mock_withdrawal_response();
         raw_hash.memo_type = Some("hash".to_string());
-        raw_hash.memo = Some("a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3".to_string());
+        raw_hash.memo =
+            Some("a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3".to_string());
         let w2 = initiate_withdrawal(raw_hash).expect("hash memo must parse");
         assert_eq!(w2.memo_type, Some("hash".to_string()));
     }
 
     #[test]
     fn test_multiple_anchor_comparison() {
-        let a = initiate_deposit(mock_deposit_response_anchor_a()).expect("anchor A deposit must parse");
-        let b = initiate_deposit(mock_deposit_response_anchor_b()).expect("anchor B deposit must parse");
+        let a = initiate_deposit(mock_deposit_response_anchor_a())
+            .expect("anchor A deposit must parse");
+        let b = initiate_deposit(mock_deposit_response_anchor_b())
+            .expect("anchor B deposit must parse");
 
         // Different fees and limits
         assert_ne!(a.fee_fixed, b.fee_fixed);

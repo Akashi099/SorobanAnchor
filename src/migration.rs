@@ -12,335 +12,9 @@
 //! 4. **Forward-safety** — the framework refuses to apply a migration whose
 //!    target version exceeds the highest version the current WASM binary
 //!    understands, preventing half-applied upgrades.
-//!//! Lightweight in-process metrics for host-side anchor operations.
-//!
-//! Production anchors need operational visibility: success rates, retry
-//! volume, failure counts and resource usage. This module provides a small
-//! dependency-free metrics layer that the host-side code paths (HTTP
-//! requests, retries, webhook delivery) attach to via `*_metered` wrapper
-//! functions.
-//!
-//! # Design
-//!
-//! * **No external crates.** Counters and gauges are plain `u64` values in
-//!   `BTreeMap`s guarded by `RefCell`, mirroring the interior-mutability
-//!   pattern already used by webhook delivery. This keeps the crate free of
-//!   a metrics-backend dependency; a snapshot can be exported to any backend
-//!   by the embedding application.
-//! * **Saturating arithmetic.** The workspace builds with
-//!   `overflow-checks = true` in release, so all updates saturate instead of
-//!   panicking at the counter ceiling.
-//! * **Namespacing.** [`MetricsRegistry::with_namespace`] prefixes every
-//!   metric name (`<namespace>.<name>`), matching the `metrics_namespace`
-//!   field that runtime configs already declare under `monitoring`.
-//!
-//! # Example
-//!
-//! ```
-//! use anchorkit::metrics::{names, MetricsRegistry};
-//!
-//! let metrics = MetricsRegistry::new();
-//! metrics.record_call(names::CONTRACT_CALL, true);
-//! metrics.record_call(names::CONTRACT_CALL, false);
-//!
-//! assert_eq!(metrics.counter(&names::calls(names::CONTRACT_CALL)), 2);
-//! assert_eq!(metrics.counter(&names::failures(names::CONTRACT_CALL)), 1);
-//! ```
 
-#[cfg(feature = "std")]
-extern crate std;
-
-use alloc::collections::BTreeMap;
-use alloc::format;
-use alloc::string::{String, ToString};
-use core::cell::RefCell;
-
-// ---------------------------------------------------------------------------
-// Metric names
-// ---------------------------------------------------------------------------
-
-/// Canonical metric names emitted by the built-in `*_metered` wrappers.
-///
-/// Free functions build per-operation names (`<operation>.calls`,
-/// `<operation>.retry.attempts`, ...) so unrelated operations never share a
-/// counter.
-pub mod names {
-    use alloc::format;
-    use alloc::string::String;
-
-    /// Total outbound HTTP POSTs started via `post_with_options_metered`.
-    pub const HTTP_REQUESTS: &str = "http.requests";
-    /// HTTP POSTs that completed with a status below 400.
-    pub const HTTP_SUCCESSES: &str = "http.successes";
-    /// HTTP POSTs that completed with a status of 400 or above.
-    pub const HTTP_ERROR_RESPONSES: &str = "http.error_responses";
-    /// HTTP POSTs that failed at the transport layer (no status received).
-    pub const HTTP_TRANSPORT_ERRORS: &str = "http.transport_errors";
-
-    /// Webhook delivery operations started via `deliver_webhook_metered`.
-    pub const WEBHOOK_DELIVERIES: &str = "webhook.deliveries";
-    /// Individual webhook POST attempts (including retries).
-    pub const WEBHOOK_ATTEMPTS: &str = "webhook.attempts";
-    /// Webhook deliveries that eventually succeeded.
-    pub const WEBHOOK_SUCCESSES: &str = "webhook.successes";
-    /// Webhook deliveries that exhausted all attempts and failed.
-    pub const WEBHOOK_FAILURES: &str = "webhook.failures";
-    /// Entries appended to the dead-letter queue.
-    pub const WEBHOOK_DLQ_ENTRIES: &str = "webhook.dlq_entries";
-    /// Gauge: total entries currently held across all DLQ keys.
-    pub const WEBHOOK_DLQ_DEPTH: &str = "webhook.dlq_depth";
-
-    /// Operation name for Soroban contract invocations recorded through
-    /// [`super::MetricsRegistry::record_call`].
-    pub const CONTRACT_CALL: &str = "contract_call";
-
-    /// `<operation>.calls` — total invocations of an operation.
-    pub fn calls(operation: &str) -> String {
-        format!("{operation}.calls")
-    }
-
-    /// `<operation>.successes` — invocations that succeeded.
-    pub fn successes(operation: &str) -> String {
-        format!("{operation}.successes")
-    }
-
-    /// `<operation>.failures` — invocations that failed.
-    pub fn failures(operation: &str) -> String {
-        format!("{operation}.failures")
-    }
-
-    /// `<operation>.retry.attempts` — closure executions inside a retry loop.
-    pub fn retry_attempts(operation: &str) -> String {
-        format!("{operation}.retry.attempts")
-    }
-
-    /// `<operation>.retry.backoffs` — sleeps between attempts (i.e. actual retries).
-    pub fn retry_backoffs(operation: &str) -> String {
-        format!("{operation}.retry.backoffs")
-    }
-
-    /// `<operation>.retry.successes` — retry loops that returned `Ok`.
-    pub fn retry_successes(operation: &str) -> String {
-        format!("{operation}.retry.successes")
-    }
-
-    /// `<operation>.retry.failures` — retry loops that gave up with `Err`.
-    pub fn retry_failures(operation: &str) -> String {
-        format!("{operation}.retry.failures")
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Latency summary
-// ---------------------------------------------------------------------------
-
-/// Aggregated latency observations for one operation.
-///
-/// Stores count/total/max rather than raw samples so memory stays bounded
-/// regardless of call volume.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LatencySummary {
-    /// Number of latency observations recorded.
-    pub count: u64,
-    /// Sum of all observed latencies in milliseconds.
-    pub total_ms: u64,
-    /// Largest single observed latency in milliseconds.
-    pub max_ms: u64,
-}
-
-impl LatencySummary {
-    /// Mean observed latency in milliseconds (0 when nothing was recorded).
-    pub fn avg_ms(&self) -> u64 {
-        if self.count == 0 {
-            0
-        } else {
-            self.total_ms / self.count
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Snapshot
-// ---------------------------------------------------------------------------
-
-/// Point-in-time copy of every metric held by a [`MetricsRegistry`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MetricsSnapshot {
-    /// Monotonically increasing event counts, keyed by metric name.
-    pub counters: BTreeMap<String, u64>,
-    /// Last-written point-in-time values, keyed by metric name.
-    pub gauges: BTreeMap<String, u64>,
-    /// Aggregated latency observations, keyed by metric name.
-    pub latencies: BTreeMap<String, LatencySummary>,
-}
-
-// ---------------------------------------------------------------------------
-// Registry
-// ---------------------------------------------------------------------------
-
-/// In-process registry of counters, gauges and latency summaries.
-///
-/// Uses `RefCell` interior mutability so instrumentation can happen behind
-/// `&self` inside `Fn` closures (the same pattern webhook delivery uses to
-/// capture per-attempt state). The registry is intentionally not `Sync`;
-/// host-side anchor operations in this crate are single-threaded blocking
-/// calls.
-#[derive(Debug, Default)]
-pub struct MetricsRegistry {
-    namespace: Option<String>,
-    counters: RefCell<BTreeMap<String, u64>>,
-    gauges: RefCell<BTreeMap<String, u64>>,
-    latencies: RefCell<BTreeMap<String, LatencySummary>>,
-}
-
-impl MetricsRegistry {
-    /// Create an empty registry with no namespace prefix.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Create an empty registry whose metric names are prefixed with
-    /// `<namespace>.` — e.g. `anchorkit.fiat_ramp.http.requests`.
-    pub fn with_namespace(namespace: impl Into<String>) -> Self {
-        Self {
-            namespace: Some(namespace.into()),
-            ..Self::default()
-        }
-    }
-
-    /// The namespace prefix, if one was configured.
-    pub fn namespace(&self) -> Option<&str> {
-        self.namespace.as_deref()
-    }
-
-    fn qualify(&self, name: &str) -> String {
-        match &self.namespace {
-            Some(ns) => format!("{ns}.{name}"),
-            None => name.to_string(),
-        }
-    }
-
-    /// Increment the counter `name` by 1.
-    pub fn incr(&self, name: &str) {
-        self.incr_by(name, 1);
-    }
-
-    /// Increment the counter `name` by `delta`, saturating at `u64::MAX`.
-    pub fn incr_by(&self, name: &str, delta: u64) {
-        let key = self.qualify(name);
-        let mut counters = self.counters.borrow_mut();
-        let entry = counters.entry(key).or_insert(0);
-        *entry = entry.saturating_add(delta);
-    }
-
-    /// Current value of the counter `name` (0 if it was never incremented).
-    pub fn counter(&self, name: &str) -> u64 {
-        self.counters
-            .borrow()
-            .get(&self.qualify(name))
-            .copied()
-            .unwrap_or(0)
-    }
-
-    /// Set the gauge `name` to `value`, replacing any previous value.
-    pub fn set_gauge(&self, name: &str, value: u64) {
-        self.gauges.borrow_mut().insert(self.qualify(name), value);
-    }
-
-    /// Current value of the gauge `name`, or `None` if it was never set.
-    pub fn gauge(&self, name: &str) -> Option<u64> {
-        self.gauges.borrow().get(&self.qualify(name)).copied()
-    }
-
-    /// Record one latency observation (milliseconds) for `name`.
-    pub fn observe_latency_ms(&self, name: &str, elapsed_ms: u64) {
-        let key = self.qualify(name);
-        let mut latencies = self.latencies.borrow_mut();
-        let summary = latencies.entry(key).or_default();
-        summary.count = summary.count.saturating_add(1);
-        summary.total_ms = summary.total_ms.saturating_add(elapsed_ms);
-        if elapsed_ms > summary.max_ms {
-            summary.max_ms = elapsed_ms;
-        }
-    }
-
-    /// Aggregated latency for `name`, or `None` if nothing was observed.
-    pub fn latency(&self, name: &str) -> Option<LatencySummary> {
-        self.latencies.borrow().get(&self.qualify(name)).cloned()
-    }
-
-    /// Record one invocation of `operation`, bumping `<operation>.calls`
-    /// plus `<operation>.successes` or `<operation>.failures`.
-    ///
-    /// Use [`names::CONTRACT_CALL`] as the operation to count Soroban
-    /// contract invocations made by an embedding application.
-    pub fn record_call(&self, operation: &str, success: bool) {
-        self.incr(&names::calls(operation));
-        if success {
-            self.incr(&names::successes(operation));
-        } else {
-            self.incr(&names::failures(operation));
-        }
-    }
-
-    /// Copy every metric into an owned [`MetricsSnapshot`].
-    pub fn snapshot(&self) -> MetricsSnapshot {
-        MetricsSnapshot {
-            counters: self.counters.borrow().clone(),
-            gauges: self.gauges.borrow().clone(),
-            latencies: self.latencies.borrow().clone(),
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Runtime-config integration (std only)
-// ---------------------------------------------------------------------------
-
-#[cfg(feature = "std")]
-impl MetricsRegistry {
-    /// Build a registry from the `monitoring` section of a runtime config.
-    ///
-    /// Returns `Some` only when `enable_metrics` is explicitly `true`
-    /// (metrics are opt-in). The registry adopts `metrics_namespace` when
-    /// one is configured. Previously these config fields were parsed but
-    /// never read by any code path.
-    pub fn from_monitoring_config(
-        monitoring: Option<&crate::config::MonitoringConfig>,
-    ) -> Option<Self> {
-        let monitoring = monitoring?;
-        if !monitoring.enable_metrics.unwrap_or(false) {
-            return None;
-        }
-        Some(match monitoring.metrics_namespace.as_deref() {
-            Some(ns) => Self::with_namespace(ns),
-            None => Self::new(),
-        })
-    }
-}
-
-/// Run `f`, recording its wall-clock duration against `name` (std only).
-///
-/// Returns whatever `f` returns; the latency is recorded whether the inner
-/// operation logically succeeded or not.
-#[cfg(feature = "std")]
-pub fn time_operation<T>(metrics: &MetricsRegistry, name: &str, f: impl FnOnce() -> T) -> T {
-    let start = std::time::Instant::now();
-    let out = f();
-    let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    metrics.observe_latency_ms(name, elapsed_ms);
-    out
-}
-
-//! ## Adding a new migration
-//!
-//! 1. Increment `LATEST_SCHEMA_VERSION`.
-//! 2. Add a new `MigrationStep::V<N>` variant.
-//! 3. Implement the migration logic inside `apply_step`.
-//! 4. Register the step in `ALL_STEPS`.
-
-use soroban_sdk::{contracttype, Env, String};
 use crate::deterministic_hash::make_storage_key;
+use soroban_sdk::{contracttype, Env, String};
 
 // ---------------------------------------------------------------------------
 // Version constants
@@ -384,9 +58,7 @@ pub enum MigrationStep {
 }
 
 /// All known migration steps in application order.
-pub const ALL_STEPS: &[MigrationStep] = &[
-    MigrationStep::ToV2,
-];
+pub const ALL_STEPS: &[MigrationStep] = &[MigrationStep::ToV2];
 
 impl MigrationStep {
     /// The schema version this step requires as a *precondition* (current stored version).
@@ -498,19 +170,13 @@ pub fn set_version(env: &Env, version: u32) -> Result<(), MigrationError> {
 /// wrap and overwrite record 0.
 pub fn commit_version(env: &Env, from: u32, to: u32, label: &str) -> Result<(), MigrationError> {
     let cnt_key = migration_count_key(env);
-    let idx: u32 = env
-        .storage()
-        .persistent()
-        .get(&cnt_key)
-        .unwrap_or(0u32);
+    let idx: u32 = env.storage().persistent().get(&cnt_key).unwrap_or(0u32);
     let next_idx = idx
         .checked_add(1)
         .ok_or(MigrationError::HistoryCounterExhausted)?;
 
     // Advance the stored version.
-    env.storage()
-        .instance()
-        .set(&schema_version_key(env), &to);
+    env.storage().instance().set(&schema_version_key(env), &to);
 
     // Append history record.
 
@@ -564,10 +230,7 @@ pub fn get_migration_record(env: &Env, idx: u32) -> Option<MigrationRecord> {
 ///   and whose `produces` matches `target_version`
 ///
 /// Returns `Err(MigrationError)` otherwise.
-pub fn validate_migration(
-    env: &Env,
-    target_version: u32,
-) -> Result<MigrationStep, MigrationError> {
+pub fn validate_migration(env: &Env, target_version: u32) -> Result<MigrationStep, MigrationError> {
     if target_version == 0 {
         return Err(MigrationError::InvalidTargetVersion);
     }
@@ -604,6 +267,8 @@ pub enum MigrationError {
     NoStepFound,
     /// The history counter is at `u32::MAX`; another record would wrap its ID.
     HistoryCounterExhausted,
+    /// `set_version` requested a transition other than uninitialized → V1.
+    IllegalVersionTransition,
 }
 
 // ---------------------------------------------------------------------------
@@ -696,7 +361,7 @@ mod migration_tests {
     #[test]
     fn test_validate_migration_not_advancing_fails() {
         with_contract(|env| {
-            set_version(env, SCHEMA_V2);
+            force_version(env, SCHEMA_V2);
             // V2 → V2 must fail.
             assert_eq!(
                 validate_migration(env, SCHEMA_V2),
@@ -788,7 +453,9 @@ mod migration_tests {
     fn test_commit_version_uses_last_id_below_max() {
         with_contract(|env| {
             let last = u32::MAX - 1;
-            env.storage().persistent().set(&migration_count_key(env), &last);
+            env.storage()
+                .persistent()
+                .set(&migration_count_key(env), &last);
             set_version(env, SCHEMA_V1);
 
             commit_version(env, SCHEMA_V1, SCHEMA_V2, "last_slot").unwrap();
@@ -806,7 +473,9 @@ mod migration_tests {
             set_version(env, SCHEMA_V1);
             commit_version(env, SCHEMA_V1, SCHEMA_V2, "first").unwrap();
             let original = get_migration_record(env, 0).unwrap();
-            env.storage().persistent().set(&migration_count_key(env), &u32::MAX);
+            env.storage()
+                .persistent()
+                .set(&migration_count_key(env), &u32::MAX);
 
             assert_eq!(
                 commit_version(env, SCHEMA_V2, 3, "overflow"),
@@ -834,8 +503,14 @@ mod migration_tests {
             set_version(env, SCHEMA_V1);
             commit_version(env, SCHEMA_V1, SCHEMA_V2, "quotes_v1_to_v2").unwrap();
             let storage = env.storage().persistent();
-            assert_eq!(storage.get_ttl(&migration_record_key(env, 0)), MIGRATION_HISTORY_TTL);
-            assert_eq!(storage.get_ttl(&migration_count_key(env)), MIGRATION_HISTORY_TTL);
+            assert_eq!(
+                storage.get_ttl(&migration_record_key(env, 0)),
+                MIGRATION_HISTORY_TTL
+            );
+            assert_eq!(
+                storage.get_ttl(&migration_count_key(env)),
+                MIGRATION_HISTORY_TTL
+            );
         });
     }
 
@@ -851,14 +526,22 @@ mod migration_tests {
             for _ in 0..2 {
                 // Stand-in for ordinary contract traffic keeping the instance
                 // (and so the schema version) alive.
-                env.storage().instance().extend_ttl(MIGRATION_HISTORY_TTL, MIGRATION_HISTORY_TTL);
+                env.storage()
+                    .instance()
+                    .extend_ttl(MIGRATION_HISTORY_TTL, MIGRATION_HISTORY_TTL);
                 env.ledger().with_mut(|l| l.sequence_number += step);
                 assert_eq!(migration_count(env), 1);
                 let rec = get_migration_record(env, 0).expect("history must not expire");
                 assert_eq!(rec.to_version, SCHEMA_V2);
                 let storage = env.storage().persistent();
-                assert_eq!(storage.get_ttl(&migration_record_key(env, 0)), MIGRATION_HISTORY_TTL);
-                assert_eq!(storage.get_ttl(&migration_count_key(env)), MIGRATION_HISTORY_TTL);
+                assert_eq!(
+                    storage.get_ttl(&migration_record_key(env, 0)),
+                    MIGRATION_HISTORY_TTL
+                );
+                assert_eq!(
+                    storage.get_ttl(&migration_count_key(env)),
+                    MIGRATION_HISTORY_TTL
+                );
             }
             assert_eq!(current_version(env), SCHEMA_V2);
         });

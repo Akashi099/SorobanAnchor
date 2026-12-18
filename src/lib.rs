@@ -122,6 +122,10 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 extern crate alloc;
 
+// Compile these utility API checks in the actual no_std WASM configuration.
+#[cfg(all(not(feature = "std"), feature = "wasm"))]
+mod no_std_compile_tests;
+
 // ── Core modules (all build variants) ────────────────────────────────────────
 pub mod deterministic_hash;
 pub mod domain_validator;
@@ -255,6 +259,7 @@ pub use contract::{
 pub use transaction_state_tracker::{TransactionState, TransactionStateRecord, RecoveryMetadata, OptRecovery};
 pub use transaction_state_tracker::{StorageBudgetMonitor, TransactionStateTracker};
 pub use transaction_state_tracker::TransactionSummary;
+#[cfg(not(feature = "wasm"))]
 pub use url_normalizer::{normalize_url, normalize_and_validate, extract_hostname, UrlFilterPolicy, UrlFilterEntry};
 pub use cache_governance::{CachePolicy, CachePolicySet, CacheEntryType, CacheGovernanceConfig};
 
@@ -339,7 +344,8 @@ pub use admin_audit_log::{AdminAuditLog, AdminConfigChangeEvent, AdminAuditLogCo
 pub use contract::{HealthStatus, MetadataFreshnessReport, RateLimiterHealth};
 pub use contract::{AnchorHealthMetrics, AnchorProofRecord};
 pub use transaction_state_tracker::{BudgetStatus, BudgetAlert};
-// Issue #657: multi-anchor reputation weightingpub use contract::{AnchorReputationRecord, ReputationWeights};
+// Issue #657: multi-anchor reputation weighting
+pub use contract::{AnchorReputationRecord, ReputationWeights};
 // Issue #658: time-based routing policies
 pub use contract::{RoutingTimeWindow, TimedRoutingPolicy};
 // Issue #659: per-network routing profiles

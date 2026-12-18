@@ -2447,6 +2447,9 @@ impl AnchorKitContract {
             | Err(migration::MigrationError::HistoryCounterExhausted) => {
                 panic_with_error!(&env, ErrorCode::ValidationError);
             }
+            Err(migration::MigrationError::IllegalVersionTransition) => {
+                panic_with_error!(&env, ErrorCode::IllegalTransition);
+            }
         };
 
         let current = migration::current_version(&env);

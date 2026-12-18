@@ -22,7 +22,7 @@ Jump straight to the guide that matches what you are here to do:
 - **Set up a development environment:** [Onboarding guide](docs/ONBOARDING.md), then [build matrix](docs/build-matrix.md) for native and WASM build details.
 - **Use the contract API:** [Contract functions](docs/CONTRACT_FUNCTIONS.md) and [stable error codes](docs/error-codes.md), with runnable scripts in [`examples/`](examples/).
 - **Operate an anchor:** [Runbook](docs/RUNBOOK.md) and the [end-to-end deployment walkthrough](examples/full_deployment_walkthrough.sh).
-- **Contribute code or docs:** [Contributing guide](docs/CONTRIBUTING.md), [testing guide](TESTING_GUIDE.md), and [issue triage](docs/TRIAGE.md).
+- **Contribute code or docs:** [Contributing guide](docs/CONTRIBUTING.md), [testing guide](TESTING_GUIDE.md), [issue triage](docs/TRIAGE.md), or browse every topic from the [documentation index](docs/README.md).
 - **Propose a design decision:** [Architecture decision records](docs/adr/README.md) and the [architecture overview](docs/ARCHITECTURE.md).
 
 ## Project structure
@@ -158,6 +158,9 @@ let raw_quote = mock_firm_quote();
 let quote = request_firm_quote(raw_quote, 1_700_000_000).unwrap();
 assert!(!quote.id.is_empty());
 ```
+
+The full fixture catalog — deposit, withdrawal, transaction, quote, price, and
+capability fixtures — is documented in [`docs/mock/README.md`](docs/mock/README.md).
 
 ## CLI
 

@@ -28,47 +28,6 @@
 //! final export before deletion.
 
 extern crate alloc;
-//! Request deduplication for repeated operations (#681).
-//!
-//! Repeated submissions of the same logical request (e.g. a deposit initiation
-//! retried by a client after a network hiccup) can produce duplicate work and
-//! redundant side-effects. This module provides a lightweight deduplication
-//! layer that collapses identical requests into a single execution path by
-//! tracking a deduplicated key → cached result mapping.
-//!
-//! # Design
-//!
-//! * **Key-based deduplication.** A [`DeduplicationKey`] uniquely identifies a
-//!   logical operation. Keys are intentionally caller-constructed so the
-//!   deduplication policy is decoupled from transport concerns.
-//! * **Result caching.** The first execution of a key stores either the
-//!   success value or the error kind. Subsequent calls with the same key
-//!   receive the cached outcome without re-running the operation.
-//! * **TTL / expiry.** Each entry carries an expiry timestamp so stale
-//!   results are not served indefinitely. [`DeduplicationStore::purge_expired`]
-//!   cleans up entries older than their TTL.
-//! * **No `std` dependency.** Uses `alloc::collections::BTreeMap` so the
-//!   module can be compiled for `no_std` targets if needed.
-//!
-//! # Example
-//!
-//! ```rust
-//! use anchorkit::request_deduplication::{DeduplicationStore, DeduplicationKey, DeduplicationResult};
-//!
-//! let mut store = DeduplicationStore::new(300); // 5-minute TTL
-//! let key = DeduplicationKey::new("deposit", "txn-001");
-//!
-//! // First call — not deduplicated, run the operation.
-//! assert!(!store.is_duplicate(&key, 1_000));
-//! store.record_success(&key, "pending_external", 1_000);
-//!
-//! // Second call — deduplicated, returns cached outcome.
-//! assert!(store.is_duplicate(&key, 1_001));
-//! assert_eq!(
-//!     store.cached_result(&key, 1_001),
-//!     Some(DeduplicationResult::Success("pending_external".into())),
-//! );
-//! 
 use alloc::{string::String, vec::Vec};
 
 // ---------------------------------------------------------------------------
@@ -107,7 +66,11 @@ pub struct RequestRetentionPolicy {
 impl RequestRetentionPolicy {
     /// Create a new retention policy.
     pub fn new(max_records: usize, max_age_seconds: u64, prune_on_write: bool) -> Self {
-        Self { max_records, max_age_seconds, prune_on_write }
+        Self {
+            max_records,
+            max_age_seconds,
+            prune_on_write,
+        }
     }
 
     /// Returns `true` when an age-based limit is configured.
@@ -229,7 +192,11 @@ pub struct RequestRecordStore {
 impl RequestRecordStore {
     /// Create a new store with the given retention policy.
     pub fn new(policy: RequestRetentionPolicy) -> Self {
-        Self { records: Vec::new(), archive: Vec::new(), policy }
+        Self {
+            records: Vec::new(),
+            archive: Vec::new(),
+            policy,
+        }
     }
 
     /// Push a new record into the store.
@@ -351,7 +318,11 @@ impl RequestRecordStore {
         let next_cursor = end;
         let has_more = next_cursor < self.records.len();
 
-        ExportBatch { records, next_cursor, has_more }
+        ExportBatch {
+            records,
+            next_cursor,
+            has_more,
+        }
     }
 
     /// Export all active records in a single allocation (no pagination).
@@ -424,7 +395,11 @@ impl RequestRecordStore {
         let next_cursor = end;
         let has_more = next_cursor < self.archive.len();
 
-        ExportBatch { records, next_cursor, has_more }
+        ExportBatch {
+            records,
+            next_cursor,
+            has_more,
+        }
     }
 
     /// Drain and discard all archived records.
@@ -505,7 +480,11 @@ mod tests {
 
         // Push a record that is already older than the age limit at write time.
         store.push(make_record(1, 800), 1_000); // cutoff = 900; ts=800 < 900 → pruned
-        assert_eq!(store.len(), 0, "record older than age limit must be pruned on write");
+        assert_eq!(
+            store.len(),
+            0,
+            "record older than age limit must be pruned on write"
+        );
 
         // Push a record that is within the age limit.
         store.push(make_record(2, 950), 1_000); // ts=950 >= 900 → kept
@@ -518,14 +497,17 @@ mod tests {
     fn test_enforce_policy_age_prunes_old_records() {
         let policy = RequestRetentionPolicy::new(0, 100, false);
         let mut store = RequestRecordStore::new(policy);
-        store.records.push(make_record(1, 900));  // old
-        store.records.push(make_record(2, 950));  // old
+        store.records.push(make_record(1, 900)); // old
+        store.records.push(make_record(2, 950)); // also within the prune window
         store.records.push(make_record(3, 1_050)); // recent
 
+        // cutoff = 1050 - 100 = 950; records with ts < 950 are pruned.
+        // ts=900 < 950 → pruned; ts=950 >= 950 → retained; ts=1050 → retained.
         let removed = store.enforce_policy(1_050);
-        assert_eq!(removed, 2);
-        assert_eq!(store.len(), 1);
-        assert_eq!(store.records[0].id, 3);
+        assert_eq!(removed, 1);
+        assert_eq!(store.len(), 2);
+        assert_eq!(store.records[0].id, 2);
+        assert_eq!(store.records[1].id, 3);
     }
 
     #[test]

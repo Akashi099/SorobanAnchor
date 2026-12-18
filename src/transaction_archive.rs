@@ -252,6 +252,54 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    // #1577: equivalent ordered batches produce identical archive summaries,
+    // independent of allocation capacity. ID ordering is commitment-significant.
+    #[test]
+    fn equivalent_batches_have_stable_summaries_and_totals() {
+        let batches = [ids(&["synthetic-a", "synthetic-b"]), ids(&["synthetic-c"])];
+        let mut first = TransactionArchiveManager::new();
+        let mut second = TransactionArchiveManager::new();
+        for (index, batch) in batches.iter().enumerate() {
+            let mut equivalent = Vec::with_capacity(batch.len() + 8);
+            equivalent.extend(batch.iter().cloned());
+            let label = alloc::format!("synthetic-batch-{}", index);
+            first.archive(batch, 100 + index as u64, label.clone(), None).unwrap();
+            second.archive(&equivalent, 100 + index as u64, label, None).unwrap();
+        }
+        assert_eq!(first.list(), second.list());
+        assert_eq!(first.list().iter().map(|a| a.archive_id).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(first.list().iter().map(|a| a.record_count).collect::<Vec<_>>(), vec![2, 1]);
+        assert_eq!(first.list().iter().map(|a| a.record_count as u64).sum::<u64>(), 3);
+        for (archive, batch) in first.list().iter().zip(&batches) {
+            assert!(verify_archive_commitment(&archive.commitment, batch));
+        }
+    }
+
+    #[test]
+    fn equivalent_transaction_sets_have_stable_window_order_and_totals() {
+        use crate::transaction_compaction::{compact_history, CompactionConfig, RawTransactionRecord};
+
+        let record = |id: &str, timestamp, amount, status: &str| RawTransactionRecord {
+            id: id.into(), timestamp, status: status.into(), amount, asset_code: "TEST".into(),
+        };
+        let records = vec![
+            record("synthetic-a", 10, 10, "completed"),
+            record("synthetic-b", 10, 20, "failed"),
+            record("synthetic-c", 110, 30, "pending_external"),
+        ];
+        // Both orders satisfy the ascending timestamp contract. Boundary IDs
+        // intentionally preserve input order, so compare statistical summaries.
+        let equivalent = vec![records[1].clone(), records[0].clone(), records[2].clone()];
+        let config = CompactionConfig { window_seconds: 100, retain_boundary_ids: false };
+        let first = compact_history(&records, &config).unwrap();
+        let second = compact_history(&equivalent, &config).unwrap();
+        assert_eq!(first.windows, second.windows);
+        assert_eq!(first.aggregate, second.aggregate);
+        assert_eq!(first.windows.iter().map(|w| w.window_start).collect::<Vec<_>>(), vec![0, 100]);
+        assert_eq!(first.aggregate.total_count, 3);
+        assert_eq!(first.aggregate.total_volume, 60);
+    }
+
     #[test]
     fn compute_commitment_is_deterministic() {
         let a = compute_archive_commitment(&ids(&["t1", "t2"]));

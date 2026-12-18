@@ -191,7 +191,10 @@ impl AlertDeduplicator {
 
     /// Return the accumulated suppression count for `fingerprint`, if tracked.
     pub fn suppress_count_for(&self, fingerprint: &str) -> Option<u64> {
-        self.last_fired.borrow().get(fingerprint).map(|&(_, count)| count)
+        self.last_fired
+            .borrow()
+            .get(fingerprint)
+            .map(|&(_, count)| count)
     }
 
     /// Number of fingerprints currently tracked.
@@ -284,7 +287,7 @@ impl AlertSuppressor {
                 let key = entry.fingerprint.clone();
                 entries.remove(&key);
                 false
-            }
+            },
             Some(_) => true,
         }
     }
@@ -377,26 +380,38 @@ mod tests {
 
     #[test]
     fn second_occurrence_within_window_is_suppressed() {
-        let d = AlertDeduplicator::new(DedupConfig { window_seconds: 300, max_keys: 100 });
+        let d = AlertDeduplicator::new(DedupConfig {
+            window_seconds: 300,
+            max_keys: 100,
+        });
         d.should_fire("k1", 1000);
         assert!(!d.should_fire("k1", 1100));
     }
 
     #[test]
     fn occurrence_after_window_fires_again() {
-        let d = AlertDeduplicator::new(DedupConfig { window_seconds: 300, max_keys: 100 });
+        let d = AlertDeduplicator::new(DedupConfig {
+            window_seconds: 300,
+            max_keys: 100,
+        });
         d.should_fire("k1", 1000);
         assert!(d.should_fire("k1", 1000 + 300 + 1));
     }
 
     #[test]
     fn alert_fires_exactly_at_ttl_boundary() {
-        let d = AlertDeduplicator::new(DedupConfig { window_seconds: 300, max_keys: 100 });
+        let d = AlertDeduplicator::new(DedupConfig {
+            window_seconds: 300,
+            max_keys: 100,
+        });
         d.should_fire("k1", 1000);
         // now - last == window_seconds → expired, fires (inclusive boundary).
         assert!(d.should_fire("k1", 1000 + 300));
         // Just before boundary remains suppressed.
-        let d2 = AlertDeduplicator::new(DedupConfig { window_seconds: 300, max_keys: 100 });
+        let d2 = AlertDeduplicator::new(DedupConfig {
+            window_seconds: 300,
+            max_keys: 100,
+        });
         d2.should_fire("k1", 1000);
         assert!(!d2.should_fire("k1", 1000 + 299));
     }
@@ -410,7 +425,10 @@ mod tests {
 
     #[test]
     fn window_zero_disables_dedup() {
-        let d = AlertDeduplicator::new(DedupConfig { window_seconds: 0, max_keys: 100 });
+        let d = AlertDeduplicator::new(DedupConfig {
+            window_seconds: 0,
+            max_keys: 100,
+        });
         d.should_fire("k1", 1000);
         assert!(d.should_fire("k1", 1001));
     }
@@ -425,7 +443,10 @@ mod tests {
 
     #[test]
     fn max_keys_evicts_oldest() {
-        let d = AlertDeduplicator::new(DedupConfig { window_seconds: 9999, max_keys: 2 });
+        let d = AlertDeduplicator::new(DedupConfig {
+            window_seconds: 9999,
+            max_keys: 2,
+        });
         d.should_fire("a", 1000);
         d.should_fire("b", 1001);
         // Adding "c" should evict "a" — it has the smallest last_fired timestamp.
@@ -443,7 +464,10 @@ mod tests {
     /// first); the fix must evict "z-alert" (oldest timestamp).
     #[test]
     fn eviction_uses_oldest_timestamp_not_lexical_order() {
-        let d = AlertDeduplicator::new(DedupConfig { window_seconds: 9999, max_keys: 2 });
+        let d = AlertDeduplicator::new(DedupConfig {
+            window_seconds: 9999,
+            max_keys: 2,
+        });
         // "z-alert" fires first → timestamp 1000.
         assert!(d.should_fire("z-alert", 1000));
         // "a-alert" fires second → timestamp 2000 (lexically first, but newer).
@@ -451,15 +475,21 @@ mod tests {
         // Capacity is full.  Adding a third key must evict "z-alert" (oldest ts).
         assert!(d.should_fire("m-alert", 3000));
         assert_eq!(d.tracked_count(), 2, "map must stay at max_keys=2");
-        // "z-alert" had the minimum timestamp → it was evicted → fires again.
+        // "a-alert" survived the m-alert insertion (z-alert was evicted) and is
+        // still suppressed within its window.
         assert!(
-            d.should_fire("z-alert", 3001),
+            !d.should_fire("a-alert", 2_500),
+            "a-alert (newer ts=2000) must still be tracked and suppressed"
+        );
+        // Re-firing z-alert re-inserts it; that insertion legitimately evicts
+        // the now-oldest entry (a-alert, ts=2000), so both fire afterwards.
+        assert!(
+            d.should_fire("z-alert", 3_001),
             "z-alert (oldest ts=1000) must have been evicted, not a-alert"
         );
-        // "a-alert" was NOT evicted → still suppressed within its window.
         assert!(
-            !d.should_fire("a-alert", 3001),
-            "a-alert (newer ts=2000) must still be tracked and suppressed"
+            d.should_fire("a-alert", 3_002),
+            "a-alert was evicted by the z-alert re-insertion and fires again"
         );
     }
 
@@ -473,7 +503,10 @@ mod tests {
 
     #[test]
     fn suppress_count_saturates_at_maximum() {
-        let d = AlertDeduplicator::new(DedupConfig { window_seconds: 9999, max_keys: 100 });
+        let d = AlertDeduplicator::new(DedupConfig {
+            window_seconds: 9999,
+            max_keys: 100,
+        });
         assert!(d.should_fire("k1", 1000));
         assert_eq!(d.suppress_count_for("k1"), Some(0));
         assert!(!d.should_fire("k1", 1001));
@@ -486,23 +519,33 @@ mod tests {
 
     #[test]
     fn suppression_log_includes_alert_key() {
-        let d = AlertDeduplicator::new(DedupConfig { window_seconds: 300, max_keys: 100 });
+        let d = AlertDeduplicator::new(DedupConfig {
+            window_seconds: 300,
+            max_keys: 100,
+        });
         d.should_fire("anchor:example.com:critical", 1000); // fires — no log entry
         d.should_fire("anchor:example.com:critical", 1100); // suppressed — log entry added
         let log = d.drain_suppression_log();
         assert_eq!(log.len(), 1, "exactly one suppression log entry expected");
         let entry = &log[0];
-        assert!(entry.contains("anchor:example.com:critical"),
-            "suppression log entry must include the alert key");
-        assert!(entry.starts_with('{') && entry.ends_with('}'),
-            "suppression log entry must be a JSON object");
+        assert!(
+            entry.contains("anchor:example.com:critical"),
+            "suppression log entry must include the alert key"
+        );
+        assert!(
+            entry.starts_with('{') && entry.ends_with('}'),
+            "suppression log entry must be a JSON object"
+        );
     }
 
     /// The fingerprint is embedded as untrusted data, so quotes, backslashes,
     /// and newlines must be escaped instead of interpolated verbatim.
     #[test]
     fn suppression_log_escapes_fingerprint_json() {
-        let d = AlertDeduplicator::new(DedupConfig { window_seconds: 300, max_keys: 100 });
+        let d = AlertDeduplicator::new(DedupConfig {
+            window_seconds: 300,
+            max_keys: 100,
+        });
         let tricky = "alert\"key\\with\nnewline";
         d.should_fire(tricky, 1000); // fires — no log entry
         d.should_fire(tricky, 1100); // suppressed — log entry added
@@ -510,20 +553,32 @@ mod tests {
         assert_eq!(log.len(), 1);
         // JSON text: {"alert_key":"alert\"key\\with\nnewline"}
         let expected = "{\"alert_key\":\"alert\\\"key\\\\with\\nnewline\"}";
-        assert_eq!(log[0], expected, "fingerprint must be JSON-escaped verbatim");
+        assert_eq!(
+            log[0], expected,
+            "fingerprint must be JSON-escaped verbatim"
+        );
         // The raw entry must not contain an unescaped newline or a bare quote
         // directly attached to the key value.
-        assert!(!log[0].contains('\n'), "raw newline would break the JSON line");
+        assert!(
+            !log[0].contains('\n'),
+            "raw newline would break the JSON line"
+        );
     }
 
     /// The suppression diagnostic collection must stay bounded by max_keys
     /// (same cap the alert-key map uses) while keeping the newest entries.
     #[test]
     fn suppression_log_is_bounded_by_max_keys() {
-        let d = AlertDeduplicator::new(DedupConfig { window_seconds: 300, max_keys: 2 });
+        let d = AlertDeduplicator::new(DedupConfig {
+            window_seconds: 300,
+            max_keys: 2,
+        });
         assert!(d.should_fire("k1", 1000), "first occurrence fires");
         for i in 1..=5u64 {
-            assert!(!d.should_fire("k1", 1000 + i), "repeat within window suppressed");
+            assert!(
+                !d.should_fire("k1", 1000 + i),
+                "repeat within window suppressed"
+            );
         }
         let log = d.drain_suppression_log();
         assert_eq!(
@@ -618,356 +673,45 @@ mod tests {
 
     #[test]
     fn filter_delivers_first_occurrence() {
-        let f = AlertFilter::new(DedupConfig { window_seconds: 300, max_keys: 100 });
+        let f = AlertFilter::new(DedupConfig {
+            window_seconds: 300,
+            max_keys: 100,
+        });
         assert!(f.should_deliver("critical:anchor.com", 1000));
     }
 
     #[test]
     fn filter_deduplicates_rapid_repeats() {
-        let f = AlertFilter::new(DedupConfig { window_seconds: 300, max_keys: 100 });
+        let f = AlertFilter::new(DedupConfig {
+            window_seconds: 300,
+            max_keys: 100,
+        });
         f.should_deliver("critical:anchor.com", 1000);
         assert!(!f.should_deliver("critical:anchor.com", 1001));
     }
 
     #[test]
     fn filter_respects_manual_suppression() {
-        let f = AlertFilter::new(DedupConfig { window_seconds: 300, max_keys: 100 });
-        f.suppressor().suppress("maint:anchor.com", 0, 9999, "maintenance");
+        let f = AlertFilter::new(DedupConfig {
+            window_seconds: 300,
+            max_keys: 100,
+        });
+        f.suppressor()
+            .suppress("maint:anchor.com", 0, 9999, "maintenance");
         // Would fire on first occurrence via dedup alone, but suppressor blocks it.
         assert!(!f.should_deliver("maint:anchor.com", 1000));
     }
 
     #[test]
     fn filter_delivers_after_suppression_expires() {
-        let f = AlertFilter::new(DedupConfig { window_seconds: 60, max_keys: 100 });
+        let f = AlertFilter::new(DedupConfig {
+            window_seconds: 60,
+            max_keys: 100,
+        });
         f.suppressor().suppress("k", 0, 1500, "short maintenance");
         // Suppressed within window.
         assert!(!f.should_deliver("k", 1000));
         // Suppression expired and dedup window also passed → fires.
         assert!(f.should_deliver("k", 2000));
-    }
-}
-//! Admin audit log for tracking configuration changes.
-//!
-//! This module provides audit logging for all admin configuration changes,
-//! including endpoint updates, service configuration, and other administrative operations.
-
-use soroban_sdk::{contracttype, panic_with_error, Address, Env, String};
-use crate::deterministic_hash::make_storage_key;
-use crate::errors::ErrorCode;
-
-/// Represents a single admin configuration change event.
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct AdminConfigChangeEvent {
-    /// Unique identifier for this audit entry
-    pub entry_id: u64,
-    /// Admin address that made the change
-    pub admin: Address,
-    /// Type of configuration change (e.g., "endpoint_update", "service_config", "rate_limit_update")
-    pub change_type: String,
-    /// Target of the change (e.g., attestor address, service name)
-    pub target: String,
-    /// Previous value (empty string if not applicable)
-    pub old_value: String,
-    /// New value (empty string if not applicable)
-    pub new_value: String,
-    /// Timestamp of the change
-    pub timestamp: u64,
-    /// Status of the change ("success" or "failed")
-    pub status: String,
-    /// Optional error message if status is "failed"
-    pub error_message: String,
-}
-
-/// Represents the admin audit log configuration
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct AdminAuditLogConfig {
-    /// Whether admin audit logging is enabled
-    pub enabled: bool,
-    /// Maximum number of entries to retain (0 = unlimited)
-    pub max_entries: u32,
-    /// TTL for audit entries in seconds
-    pub ttl_seconds: u64,
-}
-
-impl AdminAuditLogConfig {
-    /// Create a default admin audit log configuration
-    pub fn default() -> Self {
-        AdminAuditLogConfig {
-            enabled: true,
-            max_entries: 10000,
-            ttl_seconds: 31_536_000, // 1 year
-        }
-    }
-}
-
-/// Admin audit log manager
-pub struct AdminAuditLog;
-
-impl AdminAuditLog {
-    /// Log an admin configuration change
-    pub fn log_change(
-        env: &Env,
-        admin: &Address,
-        change_type: &str,
-        target: &str,
-        old_value: &str,
-        new_value: &str,
-    ) {
-        Self::log_change_with_status(
-            env,
-            admin,
-            change_type,
-            target,
-            old_value,
-            new_value,
-            "success",
-            "",
-        );
-    }
-
-    /// Log an admin configuration change with status
-    pub fn log_change_with_status(
-        env: &Env,
-        admin: &Address,
-        change_type: &str,
-        target: &str,
-        old_value: &str,
-        new_value: &str,
-        status: &str,
-        error_message: &str,
-    ) {
-        Self::write_event(
-            env,
-            admin,
-            String::from_str(env, change_type),
-            String::from_str(env, target),
-            String::from_str(env, old_value),
-            String::from_str(env, new_value),
-            String::from_str(env, status),
-            String::from_str(env, error_message),
-        );
-    }
-
-    /// Log an admin configuration change where `target` is an on-chain value
-    /// already rendered as a Soroban [`String`] (for example `addr.to_string()`).
-    ///
-    /// This mirrors [`Self::log_change`] but avoids forcing callers inside the
-    /// `no_std` contract to materialise a `&str` for an [`Address`] target. It
-    /// is the entry point used by `contract.rs` to record admin operations.
-    pub fn log_action(
-        env: &Env,
-        admin: &Address,
-        change_type: &str,
-        target: String,
-        old_value: &str,
-        new_value: &str,
-    ) {
-        Self::write_event(
-            env,
-            admin,
-            String::from_str(env, change_type),
-            target,
-            String::from_str(env, old_value),
-            String::from_str(env, new_value),
-            String::from_str(env, "success"),
-            String::from_str(env, ""),
-        );
-    }
-
-    /// Core audit-entry writer shared by the public logging helpers.
-    ///
-    /// All string fields are already materialised as Soroban [`String`]s so this
-    /// function never has to assume the target is a `&str`.
-    fn write_event(
-        env: &Env,
-        admin: &Address,
-        change_type: String,
-        target: String,
-        old_value: String,
-        new_value: String,
-        status: String,
-        error_message: String,
-    ) {
-        // Check if audit logging is enabled
-        let config = Self::get_config(env);
-
-        if !config.enabled {
-            return;
-        }
-
-        // Get next entry ID
-        let counter_key = soroban_sdk::Symbol::new(env, "ADMIN_AUDIT_CNT");
-        let entry_id: u64 = env
-            .storage()
-            .instance()
-            .get(&counter_key)
-            .unwrap_or(0u64);
-
-        let entry_key = soroban_sdk::Symbol::new(env, "ADMIN_AUDIT");
-
-        // Evict the oldest entry when the log is at capacity (circular buffer).
-        if config.max_entries > 0 && entry_id >= config.max_entries as u64 {
-            let oldest_id = entry_id - config.max_entries as u64;
-            env.storage().instance().remove(&(entry_key.clone(), oldest_id));
-        }
-
-        // Create the audit event
-        let event = AdminConfigChangeEvent {
-            entry_id,
-            admin: admin.clone(),
-            change_type,
-            target,
-            old_value,
-            new_value,
-            timestamp: env.ledger().timestamp(),
-            status,
-            error_message,
-        };
-
-        // Validate that the configured TTL fits in the u32 expected by extend_ttl.
-        // A silent truncating cast would make entries expire far earlier than
-        // configured; reject the write instead.
-        let ttl_u32: u32 = config
-            .ttl_seconds
-            .try_into()
-            .unwrap_or_else(|_| panic_with_error!(env, ErrorCode::ValidationError));
-
-        // Store the event using entry_id as part of the key
-        env.storage().instance().set(&(entry_key, entry_id), &event);
-        env.storage()
-            .instance()
-            .extend_ttl(ttl_u32, ttl_u32);
-
-        // Increment counter — use checked arithmetic so a counter at u64::MAX
-        // fails deterministically instead of wrapping and reusing an ID.
-        let next_id = entry_id
-            .checked_add(1)
-            .unwrap_or_else(|| panic_with_error!(env, ErrorCode::AuditLogCapacityExceeded));
-        env.storage()
-            .instance()
-            .set(&counter_key, &next_id);
-        env.storage()
-            .instance()
-            .extend_ttl(ttl_u32, ttl_u32);
-
-        // Publish event
-        env.events().publish(
-            (
-                soroban_sdk::symbol_short!("admin"),
-                soroban_sdk::symbol_short!("audit"),
-                entry_id,
-            ),
-            event,
-        );
-    }
-
-    /// Get an admin audit log entry by ID
-    pub fn get_entry(env: &Env, entry_id: u64) -> Option<AdminConfigChangeEvent> {
-        let entry_key = soroban_sdk::Symbol::new(env, "ADMIN_AUDIT");
-        env.storage().instance().get(&(entry_key, entry_id))
-    }
-
-    /// Get the total number of audit entries
-    pub fn get_entry_count(env: &Env) -> u64 {
-        let counter_key = soroban_sdk::Symbol::new(env, "ADMIN_AUDIT_CNT");
-        env.storage().instance().get(&counter_key).unwrap_or(0u64)
-    }
-
-    /// Get the admin audit log configuration
-    pub fn get_config(env: &Env) -> AdminAuditLogConfig {
-        let config_key = soroban_sdk::Symbol::new(env, "ADMIN_AUDIT_CFG");
-        env.storage()
-            .instance()
-            .get(&config_key)
-            .unwrap_or_else(|| AdminAuditLogConfig::default())
-    }
-
-    /// Update the admin audit log configuration
-    pub fn set_config(env: &Env, config: &AdminAuditLogConfig) {
-        let config_key = soroban_sdk::Symbol::new(env, "ADMIN_AUDIT_CFG");
-        env.storage().instance().set(&config_key, config);
-        let ttl_u32: u32 = config
-            .ttl_seconds
-            .try_into()
-            .unwrap_or_else(|_| panic_with_error!(env, ErrorCode::ValidationError));
-        env.storage()
-            .instance()
-            .extend_ttl(ttl_u32, ttl_u32);
-    }
-
-    /// Clear all audit entries (admin only).
-    ///
-    /// Requires the caller to be the configured admin address; panics with
-    /// [`ErrorCode::Unauthorized`] if the stored admin key is absent or the
-    /// caller is not that address.  After a successful call every previously
-    /// stored record is removed from storage and the ID counter is reset to
-    /// zero, providing a clean audit boundary.
-    pub fn clear_entries(env: &Env, caller: &Address) {
-        // Authorization: the caller must be the primary admin.
-        let admin_storage_key = make_storage_key(env, &[b"ADMIN"]);
-        let admin: Address = env
-            .storage()
-            .instance()
-            .get::<_, Address>(&admin_storage_key)
-            .unwrap_or_else(|| panic_with_error!(env, ErrorCode::Unauthorized));
-        if *caller != admin {
-            panic_with_error!(env, ErrorCode::Unauthorized);
-        }
-        caller.require_auth();
-
-        // Delete every stored audit record up to the current counter value.
-        let counter_key = soroban_sdk::Symbol::new(env, "ADMIN_AUDIT_CNT");
-        let count: u64 = env
-            .storage()
-            .instance()
-            .get(&counter_key)
-            .unwrap_or(0u64);
-
-        let entry_key = soroban_sdk::Symbol::new(env, "ADMIN_AUDIT");
-        for id in 0..count {
-            env.storage().instance().remove(&(entry_key.clone(), id));
-        }
-
-        // Reset the counter so the next write starts from ID 0.
-        env.storage().instance().set(&counter_key, &0u64);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_admin_audit_log_config_default() {
-        let config = AdminAuditLogConfig::default();
-        assert!(config.enabled);
-        assert_eq!(config.max_entries, 10000);
-        assert_eq!(config.ttl_seconds, 31_536_000);
-    }
-
-    /// Verify that checked_add prevents ID wrap-around at u64::MAX.
-    ///
-    /// We exercise the arithmetic directly — the on-chain path that calls
-    /// `panic_with_error!` cannot run in a unit test without a full Soroban
-    /// mock environment, but we can confirm that `u64::MAX.checked_add(1)`
-    /// returns `None`, which is what the production code relies on to detect
-    /// overflow and abort before writing a duplicate ID.
-    #[test]
-    fn test_counter_overflow_is_detected_not_wrapped() {
-        // Simulate the checked_add that write_event now performs.
-        let at_max: u64 = u64::MAX;
-        let result = at_max.checked_add(1);
-        assert!(
-            result.is_none(),
-            "checked_add must return None at u64::MAX so the contract can \
-             abort with AuditLogCapacityExceeded instead of reusing ID 0"
-        );
-
-        // Normal increments must still produce consecutive IDs.
-        let normal: u64 = 41;
-        assert_eq!(normal.checked_add(1), Some(42));
     }
 }

@@ -378,6 +378,38 @@ mod tests {
         }
     }
 
+    // #1578: dropping boundary IDs must preserve the audit summary and input.
+    #[test]
+    fn compaction_removes_only_policy_controlled_boundary_ids() {
+        let records = vec![
+            rec("synthetic-a", 10, "completed", 40),
+            rec("synthetic-b", 20, "failed", 20),
+            rec("synthetic-c", 100, "pending_external", 30),
+        ];
+        let original = records.clone();
+        let retained = compact_history(&records, &CompactionConfig {
+            window_seconds: 100, retain_boundary_ids: true,
+        }).unwrap();
+        let removed = compact_history(&records, &CompactionConfig {
+            window_seconds: 100, retain_boundary_ids: false,
+        }).unwrap();
+
+        assert_eq!(retained.windows.len(), 2);
+        assert_eq!(retained.windows[0].first_id.as_deref(), Some("synthetic-a"));
+        assert_eq!(retained.windows[0].last_id.as_deref(), Some("synthetic-b"));
+        assert_eq!(retained.windows[1].first_id.as_deref(), Some("synthetic-c"));
+        assert_eq!(retained.windows[1].last_id.as_deref(), Some("synthetic-c"));
+        for (mut expected, actual) in retained.windows.into_iter().zip(&removed.windows) {
+            expected.first_id = None;
+            expected.last_id = None;
+            assert_eq!(&expected, actual);
+        }
+        assert_eq!(retained.aggregate, removed.aggregate);
+        assert_eq!(removed.aggregate.total_count, 3);
+        assert_eq!(removed.aggregate.total_volume, 90);
+        assert_eq!(records, original);
+    }
+
     #[test]
     fn empty_input_returns_zeroed_aggregate() {
         let result = compact_history(&[], &CompactionConfig::default()).unwrap();
