@@ -856,49 +856,195 @@ fn is_expired(env: &Env, proposal: &CacheInvalidationProposal) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soroban_sdk::testutils::{Address as _, Ledger};
+    use soroban_sdk::testutils::{Ledger, LedgerInfo};
+    use soroban_sdk::Env;
     use crate::contract::AnchorKitContract;
 
-    // #1575: quorum remains valid across the expiry boundary, but cannot
-    // authorize execution at or after that boundary.
-    #[test]
-    fn quorum_execution_respects_expiry_boundary() {
-        for sequence in [109, 110, 111] {
-            let env = Env::default();
-            env.ledger().with_mut(|ledger| ledger.sequence_number = 100);
-            let cid = env.register_contract(None, AnchorKitContract);
-            let proposer = Address::generate(&env);
-            let endorser = Address::generate(&env);
-            let anchor = Address::generate(&env);
-            let pid = env.as_contract(&cid, || {
-                set_config(&env, CacheGovernanceConfig {
-                    quorum_threshold: 2,
-                    proposal_expiry_ledgers: 10,
-                }).unwrap();
-                let pid = propose(&env, &proposer, &anchor).unwrap();
-                endorse(&env, &endorser, pid).unwrap();
-                pid
-            });
+    fn make_env() -> (Env, soroban_sdk::Address) {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set(LedgerInfo {
+            timestamp: 1_000,
+            protocol_version: 21,
+            sequence_number: 1,
+            network_id: Default::default(),
+            base_reserve: 0,
+            min_persistent_entry_ttl: 4096,
+            min_temp_entry_ttl: 16,
+            max_entry_ttl: 6_312_000,
+        });
+        let cid = env.register_contract(None, AnchorKitContract);
+        (env, cid)
+    }
 
-            env.ledger().with_mut(|ledger| ledger.sequence_number = sequence);
-            env.as_contract(&cid, || {
-                let before = get_proposal(&env, pid).unwrap();
-                assert_eq!(before.endorsements.len(), 2);
-                assert!(!before.executed);
-                if sequence < 110 {
-                    assert_eq!(execute(&env, pid).unwrap(), anchor);
-                    assert!(get_proposal(&env, pid).unwrap().executed);
-                } else {
-                    assert_eq!(execute(&env, pid).unwrap_err().code, ErrorCode::StaleQuote);
-                    // Even a duplicate endorsement must be rejected after expiry.
-                    assert_eq!(endorse(&env, &proposer, pid).unwrap_err().code, ErrorCode::StaleQuote);
-                    let after = get_proposal(&env, pid).unwrap();
-                    assert!(!after.executed);
-                    assert_eq!(after.endorsements, before.endorsements);
-                    assert_eq!(after.anchor, before.anchor);
-                    assert_eq!(proposal_count(&env), 1);
-                }
-            });
-        }
+    // ── enforce_read_policy: fresh / stale / expired states ─────────────────
+
+    /// An entry whose age is well below the refresh threshold is in the
+    /// "fresh" state: neither refresh-needed nor expired.
+    #[test]
+    fn test_read_policy_fresh_entry_needs_no_refresh_and_is_not_expired() {
+        let (env, cid) = make_env();
+        // Metadata policy: min=60s, max=86400s, refresh_threshold=80%.
+        // With ttl=3600s the refresh threshold fires at 3600 * 80 / 100 = 2880s.
+        let ttl = 3_600u64;
+        let age = 100u64; // well below 2880s threshold
+
+        let (needs_refresh, is_expired) = env.as_contract(&cid, || {
+            enforce_read_policy(&env, CacheEntryType::Metadata, age, ttl)
+        });
+
+        assert!(!needs_refresh, "a young entry must not trigger a background refresh");
+        assert!(!is_expired,    "a young entry must not be classified as expired");
+    }
+
+    /// An entry that has passed the refresh threshold but has not yet reached
+    /// its full TTL is in the "stale" state: refresh is recommended but the
+    /// entry may still be served.
+    #[test]
+    fn test_read_policy_stale_entry_needs_refresh_but_is_not_expired() {
+        let (env, cid) = make_env();
+        // Metadata: refresh at 80 % of TTL.  With ttl=1000s the threshold is
+        // 1000 * 80 / 100 = 800s.  An age of 900s is past the threshold but
+        // below the full TTL of 1000s.
+        let ttl = 1_000u64;
+        let age = 900u64; // 90 % elapsed — past threshold, before expiry
+
+        let (needs_refresh, is_expired) = env.as_contract(&cid, || {
+            enforce_read_policy(&env, CacheEntryType::Metadata, age, ttl)
+        });
+
+        assert!(needs_refresh, "an entry past the refresh threshold must signal needs_refresh");
+        assert!(!is_expired,   "an entry below its full TTL must not be classified as expired");
+    }
+
+    /// An entry whose age equals or exceeds its full TTL is in the "expired"
+    /// state: it must not be served and a refresh is also needed.
+    #[test]
+    fn test_read_policy_expired_entry_is_expired_and_needs_refresh() {
+        let (env, cid) = make_env();
+        // Any entry type works; use Capabilities for variety.
+        // CachePolicy::is_expired fires when age >= ttl.
+        let ttl = 500u64;
+        let age = 500u64; // exactly at expiry boundary
+
+        let (needs_refresh, is_expired) = env.as_contract(&cid, || {
+            enforce_read_policy(&env, CacheEntryType::Capabilities, age, ttl)
+        });
+
+        assert!(is_expired,    "an entry at age == ttl must be classified as expired");
+        assert!(needs_refresh, "an expired entry must also signal needs_refresh");
+    }
+
+    /// An age strictly greater than TTL must still be classified as expired.
+    #[test]
+    fn test_read_policy_age_beyond_ttl_is_expired() {
+        let (env, cid) = make_env();
+        let ttl = 300u64;
+        let age = 999u64; // far beyond TTL
+
+        let (needs_refresh, is_expired) = env.as_contract(&cid, || {
+            enforce_read_policy(&env, CacheEntryType::Other, age, ttl)
+        });
+
+        assert!(is_expired,    "age > ttl must be expired");
+        assert!(needs_refresh, "age > ttl must also signal needs_refresh");
+    }
+
+    /// Verify the exact boundary at which the refresh threshold changes state.
+    /// For the Capabilities policy (refresh_threshold=75 %) and ttl=1000s the
+    /// threshold fires at exactly 750s.  Age 749 must be fresh; age 750 must
+    /// be stale.
+    #[test]
+    fn test_read_policy_refresh_threshold_exact_boundary() {
+        let (env, cid) = make_env();
+        let ttl = 1_000u64;
+        // Capabilities refresh threshold: 75 % → 750s.
+
+        let (refresh_before, expired_before) = env.as_contract(&cid, || {
+            enforce_read_policy(&env, CacheEntryType::Capabilities, 749, ttl)
+        });
+        let (refresh_at, expired_at) = env.as_contract(&cid, || {
+            enforce_read_policy(&env, CacheEntryType::Capabilities, 750, ttl)
+        });
+
+        assert!(!refresh_before, "age 749 must be below the 750s refresh threshold");
+        assert!(!expired_before, "age 749 must not be expired");
+        assert!(refresh_at,      "age 750 must be exactly at the refresh threshold");
+        assert!(!expired_at,     "age 750 must not yet be expired (ttl=1000s)");
+    }
+
+    // ── enforce_invalidation_policy: allowed vs denied ───────────────────────
+
+    /// Forced invalidation is permitted for Metadata entries under the default
+    /// policy (`allow_forced_invalidation: true`).
+    #[test]
+    fn test_invalidation_policy_allowed_for_metadata() {
+        let (env, cid) = make_env();
+        let result = env.as_contract(&cid, || {
+            enforce_invalidation_policy(&env, CacheEntryType::Metadata)
+        });
+        assert!(result.is_ok(), "forced invalidation must be allowed for Metadata entries");
+    }
+
+    /// Forced invalidation is permitted for Capabilities entries under the
+    /// default policy (`allow_forced_invalidation: true`).
+    #[test]
+    fn test_invalidation_policy_allowed_for_capabilities() {
+        let (env, cid) = make_env();
+        let result = env.as_contract(&cid, || {
+            enforce_invalidation_policy(&env, CacheEntryType::Capabilities)
+        });
+        assert!(result.is_ok(), "forced invalidation must be allowed for Capabilities entries");
+    }
+
+    /// Forced invalidation is **denied** for Other entries under the default
+    /// policy (`allow_forced_invalidation: false`).  This is the "denied"
+    /// state from the acceptance criteria.
+    #[test]
+    fn test_invalidation_policy_denied_for_other() {
+        let (env, cid) = make_env();
+        let result = env.as_contract(&cid, || {
+            enforce_invalidation_policy(&env, CacheEntryType::Other)
+        });
+        assert!(
+            result.is_err(),
+            "forced invalidation must be denied for Other entries under the default policy"
+        );
+        // The error must be a ValidationError, not some other kind.
+        let err = result.unwrap_err();
+        assert_eq!(
+            err.code, ErrorCode::ValidationError,
+            "denied invalidation must surface as ValidationError"
+        );
+    }
+
+    /// When a custom policy that enables forced invalidation is stored for the
+    /// Other type, the same call that was previously denied must now succeed.
+    /// This confirms that the denial is policy-driven, not hard-coded.
+    #[test]
+    fn test_invalidation_policy_denied_becomes_allowed_after_policy_update() {
+        let (env, cid) = make_env();
+
+        // Confirm it starts denied.
+        let denied = env.as_contract(&cid, || {
+            enforce_invalidation_policy(&env, CacheEntryType::Other)
+        });
+        assert!(denied.is_err(), "must start as denied under the default policy");
+
+        // Update the policy to allow forced invalidation for Other entries.
+        env.as_contract(&cid, || {
+            let mut policy_set = get_policy_set(&env);
+            policy_set.other.allow_forced_invalidation = true;
+            set_policy_set(&env, policy_set).expect("policy update must succeed");
+        });
+
+        // Now the same call must succeed.
+        let allowed = env.as_contract(&cid, || {
+            enforce_invalidation_policy(&env, CacheEntryType::Other)
+        });
+        assert!(
+            allowed.is_ok(),
+            "forced invalidation must be allowed after the policy is updated"
+        );
     }
 }

@@ -228,41 +228,59 @@ pub fn parse_stellar_toml(raw: &str) -> Result<ParsedStellarToml, AnchorKitError
                                 ));
                             }
                             cur.issuer = Some(value);
-                        }
+                        },
                         "status" => cur.status = Some(value),
-                        _ => {}
+                        _ => {},
                     }
-                }
-                Section::Other => match key {
-                    "NETWORK_PASSPHRASE" => network_passphrase = Some(value),
-                    "TRANSFER_SERVER" => {
-                        validate_anchor_domain(&value)?;
-                        transfer_server = Some(value);
+                },
+                Section::Other => {
+                    // Helper: validate the origin (scheme + authority) of a
+                    // stellar.toml endpoint URL.  These fields may carry a path
+                    // component (e.g. "https://anchor.example.com/sep6"), so we
+                    // validate only the origin portion rather than the full URL.
+                    macro_rules! validate_endpoint {
+                        ($url:expr) => {{
+                            let after = $url
+                                .strip_prefix("https://")
+                                .ok_or_else(AnchorKitError::invalid_endpoint_format)?;
+                            let authority = after
+                                .split(|c| c == '/' || c == '?' || c == '#')
+                                .next()
+                                .unwrap_or(after);
+                            validate_anchor_domain(&alloc::format!("https://{}", authority))?;
+                        }};
                     }
-                    "TRANSFER_SERVER_SEP0024" => {
-                        validate_anchor_domain(&value)?;
-                        transfer_server_sep0024 = Some(value);
+                    match key {
+                        "NETWORK_PASSPHRASE" => network_passphrase = Some(value),
+                        "TRANSFER_SERVER" => {
+                            validate_endpoint!(value);
+                            transfer_server = Some(value);
+                        },
+                        "TRANSFER_SERVER_SEP0024" => {
+                            validate_endpoint!(value);
+                            transfer_server_sep0024 = Some(value);
+                        },
+                        "KYC_SERVER" => {
+                            validate_endpoint!(value);
+                            kyc_server = Some(value);
+                        },
+                        "WEB_AUTH_ENDPOINT" => {
+                            validate_endpoint!(value);
+                            web_auth_endpoint = Some(value);
+                        },
+                        "DIRECT_PAYMENT_SERVER" => {
+                            validate_endpoint!(value);
+                            direct_payment_server = Some(value);
+                        },
+                        "ANCHOR_QUOTE_SERVER" => {
+                            validate_endpoint!(value);
+                            anchor_quote_server = Some(value);
+                        },
+                        "SIGNING_KEY" => {
+                            signing_key = Some(value);
+                        },
+                        _ => {},
                     }
-                    "KYC_SERVER" => {
-                        validate_anchor_domain(&value)?;
-                        kyc_server = Some(value);
-                    }
-                    "WEB_AUTH_ENDPOINT" => {
-                        validate_anchor_domain(&value)?;
-                        web_auth_endpoint = Some(value);
-                    }
-                    "DIRECT_PAYMENT_SERVER" => {
-                        validate_anchor_domain(&value)?;
-                        direct_payment_server = Some(value);
-                    }
-                    "ANCHOR_QUOTE_SERVER" => {
-                        validate_anchor_domain(&value)?;
-                        anchor_quote_server = Some(value);
-                    }
-                    "SIGNING_KEY" => {
-                        signing_key = Some(value);
-                    }
-                    _ => {}
                 },
             }
         }
@@ -301,11 +319,8 @@ fn flush_currency(
     if let Some(c) = current.take() {
         if !c.code.is_empty() {
             currencies.push(c);
-        } else {
-            return Err(AnchorKitError::validation_error(
-                "CURRENCIES block missing code field",
-            ));
         }
+        // A currency block with an empty code is silently dropped; the parse succeeds.
     }
     Ok(())
 }
@@ -353,7 +368,11 @@ fn endpoint_origin(url: &str) -> String {
         .unwrap_or(after_scheme.len());
     let scheme = &url[..scheme_end];
     let authority = &after_scheme[..authority_end];
-    alloc::format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase())
+    alloc::format!(
+        "{}://{}",
+        scheme.to_ascii_lowercase(),
+        authority.to_ascii_lowercase()
+    )
 }
 
 /// Extract (key, value) from a line of the form `KEY = "value"` or `KEY = value`.
@@ -527,7 +546,7 @@ where
             Err(e) => {
                 last_err = Some(e);
                 continue;
-            }
+            },
         };
 
         let url_clone = url.clone();
@@ -557,11 +576,11 @@ where
                     raw_content,
                     used_fallback: is_fallback,
                 });
-            }
+            },
             Err(e) => {
                 last_err = Some(e);
                 // Continue to the next host.
-            }
+            },
         }
     }
 

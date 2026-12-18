@@ -366,6 +366,14 @@ pub enum RequestCredentials {
     },
 }
 
+/// Header names that arbitrary-header credentials may never override.
+///
+/// `Authorization` and `Proxy-Authorization` carry the structured Bearer and
+/// Basic credential paths, and `Host` pins routing; a custom header credential
+/// matching any of these (case-insensitively) is rejected during validation
+/// so an anchor-supplied secret can never rewrite them.
+const PROTECTED_HEADER_NAMES: &[&str] = &["authorization", "proxy-authorization", "host"];
+
 /// `Debug` redacts every secret; only usernames and header names are shown.
 impl core::fmt::Debug for RequestCredentials {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2999,7 +3007,7 @@ mod tests {
         };
         // has_idempotency_key must agree: empty key is absent.
         assert!(!opts.has_idempotency_key(), "has_idempotency_key should be false for Some(\"\")");
-        let headers = opts.build_headers("body");
+        let headers = opts.build_headers("body").unwrap();
         let names: alloc::vec::Vec<&str> = headers.iter().map(|(k, _)| k.as_str()).collect();
         assert!(
             !names.contains(&"Idempotency-Key"),
@@ -3016,7 +3024,7 @@ mod tests {
     fn build_headers_non_empty_idempotency_key_emits_header_once() {
         let opts = OutboundRequestOptions::with_idempotency_key("txn-xyz");
         assert!(opts.has_idempotency_key());
-        let headers = opts.build_headers("body");
+        let headers = opts.build_headers("body").unwrap();
         let ik_count = headers.iter().filter(|(k, _)| k == "Idempotency-Key").count();
         let ri_count = headers.iter().filter(|(k, _)| k == "X-Request-Id").count();
         assert_eq!(ik_count, 1, "Idempotency-Key should appear exactly once");
@@ -3038,7 +3046,7 @@ mod tests {
                 credentials: None,
             };
             let reported = opts.has_idempotency_key();
-            let emitted = opts.build_headers("x")
+            let emitted = opts.build_headers("x").unwrap()
                 .iter()
                 .any(|(k, _)| k == "Idempotency-Key");
             assert_eq!(
@@ -3046,5 +3054,133 @@ mod tests {
                 "has_idempotency_key={reported} but Idempotency-Key emitted={emitted} for key={key:?}"
             );
         }
+    }
+
+    #[test]
+    fn timeout_classification_takes_precedence_over_connection_phase() {
+        for message in [
+            "DNS resolve deadline exceeded",
+            "TLS handshake timed out",
+            "connection refused after REQUEST TIMEOUT",
+            "response body read timed out",
+        ] {
+            let kind = classify_transport_error(message);
+            assert_eq!(kind, TransportErrorKind::Timeout, "{message}");
+            assert!(is_transport_error_retryable(kind));
+        }
+        // Completed HTTP exchanges use status classification independently.
+        assert_eq!(classify_http_status_code(408), HttpStatusClass::Retryable);
+        assert_eq!(classify_http_status_code(504), HttpStatusClass::Retryable);
+        assert_eq!(classify_transport_error("HTTP 504"), TransportErrorKind::Other);
+    }
+
+    // Each synthetic HTTP/1.1 connection serves at most two requests. The
+    // response body identifies the accepted socket, making reuse observable.
+    #[cfg(feature = "std")]
+    fn reuse_fixture(concurrent: bool) -> (
+        String, ProxyConfig, std::thread::JoinHandle<()>
+    ) {
+        use std::io::{Read, Write};
+        use std::time::{Duration, Instant};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let gate = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let server = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut workers = std::vec::Vec::new();
+            while Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut socket, _)) => {
+                        let id = workers.len();
+                        let gate = gate.clone();
+                        workers.push(std::thread::spawn(move || {
+                            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                            socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+                            for request in 0..2 {
+                                let mut headers = std::vec::Vec::new();
+                                let mut byte = [0];
+                                while !headers.ends_with(b"\r\n\r\n") {
+                                    match socket.read(&mut byte) {
+                                        Ok(1) => headers.push(byte[0]),
+                                        _ => return,
+                                    }
+                                    assert!(headers.len() < 8192);
+                                }
+                                if concurrent && id < 2 && request == 0 {
+                                    use std::sync::atomic::Ordering;
+                                    gate.fetch_add(1, Ordering::SeqCst);
+                                    let deadline = Instant::now() + Duration::from_secs(2);
+                                    while gate.load(Ordering::SeqCst) < 2 {
+                                        assert!(Instant::now() < deadline, "requests did not overlap");
+                                        std::thread::sleep(Duration::from_millis(5));
+                                    }
+                                }
+                                let body = id.to_string();
+                                let connection = if request == 1 { "close" } else { "keep-alive" };
+                                let response = format!(
+                                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n{}",
+                                    body.len(), connection, body
+                                );
+                                if socket.write_all(response.as_bytes()).is_err() {
+                                    return;
+                                }
+                            }
+                        }));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => panic!("accept failed: {e}"),
+                }
+            }
+            for worker in workers {
+                worker.join().unwrap();
+            }
+        });
+        // An explicit loopback proxy disables environment proxy discovery.
+        let url = format!("http://{address}/fixture");
+        let proxy = ProxyConfig {
+            http_proxy_url: Some(format!("http://{address}")),
+            ..ProxyConfig::default()
+        };
+        (url, proxy, server)
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn sequential_requests_reuse_connections_until_server_closes_them() {
+        let (url, proxy, server) = reuse_fixture(false);
+        let client = build_client(Some(&proxy), 2).unwrap();
+        let mut sockets = std::vec::Vec::new();
+        for _ in 0..5 {
+            sockets.push(client.get(&url).send().unwrap().text().unwrap());
+        }
+        drop(client);
+        server.join().unwrap();
+        assert_eq!(sockets, ["0", "0", "1", "1", "2"]);
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn concurrent_client_clones_share_idle_connections() {
+        let (url, proxy, server) = reuse_fixture(true);
+        let client = build_client_with_policy(Some(&proxy), &ConnectionPolicy::aggressive()).unwrap();
+        let mut requests = std::vec::Vec::new();
+        for _ in 0..2 {
+            let client = client.clone();
+            let url = url.clone();
+            requests.push(std::thread::spawn(move || {
+                client.get(url).send().unwrap().text().unwrap()
+            }));
+        }
+        let sockets: std::vec::Vec<_> = requests.into_iter()
+            .map(|request| request.join().unwrap()).collect();
+        assert_ne!(sockets[0], sockets[1], "overlapping HTTP/1.1 requests need separate sockets");
+        let reused = client.get(url).send().unwrap().text().unwrap();
+        assert!(sockets.contains(&reused), "a clone's idle socket should be reused");
+        drop(client);
+        server.join().unwrap();
     }
 }

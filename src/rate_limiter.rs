@@ -6,49 +6,6 @@
 use soroban_sdk::{contracttype, xdr::ToXdr, Address, Env};
 use crate::deterministic_hash::make_storage_key;
 use crate::errors::AnchorKitError;
-#[cfg(test)]//! Request provenance and lineage tracking (#682).
-//!
-//! Debugging a multi-step anchor workflow is difficult when requests carry no
-//! record of where they came from or what triggered them. This module
-//! introduces a [`ProvenanceRecord`] that every request can carry, capturing
-//! its origin, immediate parent, and the chain of ancestors that led to it.
-//!
-//! # Design
-//!
-//! * **Lineage chain.** A [`ProvenanceRecord`] holds a `parent_id` (the
-//!   request that directly spawned this one) and an `ancestors` list (the
-//!   full chain back to the root). This lets operators reconstruct the entire
-//!   call tree from any node.
-//! * **Origin metadata.** Records carry the originating service name, an
-//!   optional operation label, and a creation timestamp so the time between
-//!   hops is visible.
-//! * **Immutable once built.** Records are created at request entry and
-//!   threaded through the call chain read-only. Child records are derived via
-//!   [`ProvenanceRecord::child`], which copies the lineage chain and appends
-//!   the current record's ID.
-//! * **No `std` dependency.** Works in `no_std + alloc`.
-//!
-//! # Example
-//!
-//! ```rust
-//! use anchorkit::request_provenance::ProvenanceRecord;
-//!
-//! // Root request created by the gateway.
-//! let root = ProvenanceRecord::root("gateway", "deposit-initiate", 1000).unwrap();
-//! assert!(root.parent_id().is_none());
-//! assert_eq!(root.depth(), 0);
-//!
-//! // Downstream service derives a child.
-//! let child = root.child("anchor-service", "sep6-deposit", 1001).unwrap();
-//! assert_eq!(child.parent_id(), Some(root.request_id()));
-//! assert_eq!(child.depth(), 1);
-//!
-//! // Grandchild keeps the full lineage.
-//! let grandchild = child.child("webhook-dispatcher", "notify", 1002).unwrap();
-//! assert_eq!(grandchild.depth(), 2);
-//! assert_eq!(grandchild.ancestors()[0], root.request_id());
-//! assert_eq!(grandchild.ancestors()[1], child.request_id());
-//! ``
 use crate::errors::ErrorCode;
 
 /// Rate limit configuration stored in contract storage.
@@ -1245,6 +1202,68 @@ mod tests {
     #[test]
     fn test_window_expired_at_exact_length() {
         assert!(RateLimiter::is_window_expired(20, 10, 10)); // delta = 10 >= 10
+    }
+
+    // ── Window rollover determinism at exact expiry and one-ledger boundaries ──
+
+    /// is_window_expired is the sole gating predicate for window resets.
+    /// These unit tests pin its truth table at the three values that matter:
+    ///   delta = window_length - 1  → still inside the window (false)
+    ///   delta = window_length      → exact expiry boundary   (true)
+    ///   delta = window_length + 1  → one ledger past expiry  (true)
+    ///
+    /// All three cases are tested with window_start = 0 (the common initial
+    /// state) so the arithmetic is transparent and regression-proof.
+    #[test]
+    fn test_is_window_expired_boundary_triple_at_start_zero() {
+        let window_length = 10u32;
+        let start = 0u32;
+
+        // delta = 9 (window_length - 1): one ledger before expiry — NOT expired.
+        assert!(
+            !RateLimiter::is_window_expired(9, start, window_length),
+            "delta == window_length - 1 must NOT be expired"
+        );
+
+        // delta = 10 (== window_length): exact expiry ledger — IS expired.
+        assert!(
+            RateLimiter::is_window_expired(10, start, window_length),
+            "delta == window_length must be expired"
+        );
+
+        // delta = 11 (window_length + 1): one ledger past expiry — IS expired.
+        assert!(
+            RateLimiter::is_window_expired(11, start, window_length),
+            "delta == window_length + 1 must be expired"
+        );
+    }
+
+    /// Saturating-sub underflow: when current < window_start the subtraction
+    /// saturates to 0 instead of wrapping.  0 < any valid window_length, so
+    /// the result is always false — the window is treated as not yet expired
+    /// and the existing submission count is preserved rather than being reset.
+    /// This prevents a sequence-number anomaly from granting a free window reset.
+    #[test]
+    fn test_is_window_expired_saturating_sub_never_wraps() {
+        // current strictly less than window_start by various gaps.
+        for (current, start, length) in [(0u32, 1u32, 1u32), (5, 100, 10), (0, u32::MAX, 1)] {
+            assert!(
+                !RateLimiter::is_window_expired(current, start, length),
+                "current={current} start={start} length={length}: underflow must not expire"
+            );
+        }
+    }
+
+    /// Window_length = 1 is the minimum valid value from validate_config.
+    /// At this boundary every new ledger is a new window.
+    #[test]
+    fn test_is_window_expired_window_length_one() {
+        // delta = 0 (same ledger as start) → not expired.
+        assert!(!RateLimiter::is_window_expired(5, 5, 1));
+        // delta = 1 (exactly window_length) → expired.
+        assert!(RateLimiter::is_window_expired(6, 5, 1));
+        // delta = 2 (one past) → expired.
+        assert!(RateLimiter::is_window_expired(7, 5, 1));
     }
 
     #[test]

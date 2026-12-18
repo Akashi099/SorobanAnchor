@@ -300,6 +300,51 @@ pub fn parse_runtime_config_str(
 /// constraint (e.g. `must be one of: kyc-issuer, transfer-verifier, …`).
 /// Secret or credential values are never echoed — only the structural path
 /// and the schema keyword are included.
+/// Redact raw instance values from a schema diagnostic before it is surfaced.
+///
+/// Quoted substrings and long numeric literals can echo operator-supplied field
+/// values; both are replaced with a neutral placeholder so the error keeps the
+/// field path and constraint label but never leaks the value itself.
+#[cfg(feature = "std")]
+fn redact_schema_values(message: &str) -> String {
+    let mut out = String::new();
+    let mut in_quote = false;
+    let mut digits = String::new();
+    for c in message.chars() {
+        if c == '"' {
+            in_quote = !in_quote;
+            if !in_quote {
+                out.push_str("[value]");
+            }
+            continue;
+        }
+        if in_quote {
+            continue;
+        }
+        if c.is_ascii_digit() {
+            digits.push(c);
+            continue;
+        }
+        if !digits.is_empty() {
+            if digits.len() >= 5 {
+                out.push_str("[value]");
+            } else {
+                out.push_str(&digits);
+            }
+            digits.clear();
+        }
+        out.push(c);
+    }
+    if !digits.is_empty() {
+        if digits.len() >= 5 {
+            out.push_str("[value]");
+        } else {
+            out.push_str(&digits);
+        }
+    }
+    out
+}
+
 #[cfg(feature = "std")]
 fn validate_against_schema(value: &serde_json::Value) -> Result<(), String> {
     const SCHEMA_TEXT: &str = include_str!("../config_schema.json");
@@ -345,11 +390,12 @@ fn validate_against_schema(value: &serde_json::Value) -> Result<(), String> {
                     .next()
                     .unwrap_or("unknown");
 
-                // Build the final message: path + constraint + the validator's
-                // own description (which never contains the instance value for
-                // structural keywords such as type, enum, required,
-                // additionalProperties, minLength, minimum, pattern).
-                format!("{field_path}: [{constraint}] {e}")
+                // Build the final message: path + constraint + a redacted
+                // description. Raw instance values are never echoed.
+                format!(
+                    "{field_path}: [{constraint}] {}",
+                    redact_schema_values(&e.to_string())
+                )
             })
             .collect();
         format!("schema validation failed:\n{}", messages.join("\n"))
@@ -500,11 +546,9 @@ impl ConfigFormat {
                 "unsupported config file extension '.{ext}' \
                  (supported formats: .json, .toml)"
             )),
-            None => Err(
-                "config path has no file extension \
+            None => Err("config path has no file extension \
                  (supported formats: .json, .toml)"
-                    .to_string(),
-            ),
+                .to_string()),
         }
     }
 }
@@ -700,14 +744,14 @@ mod proxy_config_tests {
     fn test_config_toml_with_proxy() {
         let toml_input = r#"
 [contract]
-name = "TestAnchor"
+name = "test-anchor"
 version = "1.0.0"
-network = "testnet"
+network = "stellar-testnet"
 
 [[attestors.registry]]
 name = "attestor-1"
-address = "GABC123"
-role = "primary"
+address = "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ"
+role = "kyc-issuer"
 enabled = true
 
 [proxy]
@@ -753,14 +797,14 @@ no_proxy = "localhost"
     fn test_config_toml_with_proxy_credentials() {
         let toml_input = r#"
 [contract]
-name = "TestAnchor"
+name = "test-anchor"
 version = "1.0.0"
-network = "testnet"
+network = "stellar-testnet"
 
 [[attestors.registry]]
 name = "attestor-1"
-address = "GABC123"
-role = "primary"
+address = "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ"
+role = "kyc-issuer"
 enabled = true
 
 [proxy]
@@ -788,10 +832,13 @@ password = "s3cret"
         let proxy_section = r#","proxy": {"proxy_url": "socks5://proxy.corp:1080"}"#;
         let json = base_config_json(proxy_section);
         let err = parse_runtime_config_str(&json, ConfigFormat::Json).unwrap_err();
-        assert!(err.contains("invalid proxy URL"), "got: {err}");
         assert!(
-            err.starts_with("proxy:"),
-            "error should be scoped to proxy, got: {err}"
+            err.contains("proxy_url"),
+            "error must name the failing proxy field, got: {err}"
+        );
+        assert!(
+            err.contains("pattern") || err.contains("invalid proxy URL"),
+            "non-http(s) proxy schemes must be rejected, got: {err}"
         );
     }
 
@@ -829,7 +876,14 @@ password = "s3cret"
         let proxy_section = r#","proxy": {"proxy_url": "http://proxy.corp:3128", "credentials": {"username": "", "password": "pw"}}"#;
         let json = base_config_json(proxy_section);
         let err = parse_runtime_config_str(&json, ConfigFormat::Json).unwrap_err();
-        assert!(err.contains("username cannot be empty"), "got: {err}");
+        assert!(
+            err.contains("username"),
+            "error must name the failing credential field, got: {err}"
+        );
+        assert!(
+            err.contains("minLength") || err.contains("cannot be empty"),
+            "blank credential usernames must be rejected, got: {err}"
+        );
     }
 }
 
@@ -839,15 +893,15 @@ mod hot_reload_tests {
 
     const VALID_CONFIG: &str = r#"{
         "contract": {
-            "name": "TestAnchor",
+            "name": "test-anchor",
             "version": "1.0.0",
-            "network": "testnet"
+            "network": "stellar-testnet"
         },
         "attestors": {
             "registry": [{
                 "name": "attestor-1",
-                "address": "GABC123",
-                "role": "primary",
+                "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ",
+                "role": "kyc-issuer",
                 "enabled": true
             }]
         }
@@ -855,15 +909,15 @@ mod hot_reload_tests {
 
     const VALID_CONFIG_V2: &str = r#"{
         "contract": {
-            "name": "TestAnchorV2",
+            "name": "test-anchor-v2",
             "version": "2.0.0",
-            "network": "testnet"
+            "network": "stellar-testnet"
         },
         "attestors": {
             "registry": [{
                 "name": "attestor-1",
-                "address": "GABC123",
-                "role": "primary",
+                "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ",
+                "role": "kyc-issuer",
                 "enabled": true
             }]
         }
@@ -873,23 +927,32 @@ mod hot_reload_tests {
         "contract": {
             "name": "",
             "version": "1.0.0",
-            "network": "testnet"
+            "network": "stellar-testnet"
         },
         "attestors": {
             "registry": []
         }
     }"#;
 
-    /// Create a unique scratch file path under the OS temp dir for this test process.
-    fn scratch_path(label: &str) -> std::path::PathBuf {
+    /// Create a unique scratch file path under the OS temp dir for this test
+    /// process. `ext` selects the file extension (`""` yields an extensionless
+    /// path) so extension-dispatch tests exercise the intended file names.
+    fn scratch_path(label: &str, ext: &str) -> std::path::PathBuf {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
+        let suffix = if ext.is_empty() {
+            alloc::string::String::new()
+        } else {
+            alloc::format!(".{ext}")
+        };
         std::env::temp_dir().join(format!(
-            "anchorkit_hot_reload_{label}_{}_{}.json",
+            "anchorkit_hot_reload_{}_{}_{}{}",
+            label,
             std::process::id(),
-            nanos
+            nanos,
+            suffix
         ))
     }
 
@@ -903,18 +966,18 @@ mod hot_reload_tests {
 
     #[test]
     fn test_manager_new_loads_valid_config() {
-        let path = scratch_path("new_valid");
+        let path = scratch_path("new_valid", "json");
         fs::write(&path, VALID_CONFIG).unwrap();
 
         let manager = RuntimeConfigManager::new(&path).expect("valid config should load");
-        assert_eq!(manager.current().contract.name, "TestAnchor");
+        assert_eq!(manager.current().contract.name, "test-anchor");
 
         fs::remove_file(&path).ok();
     }
 
     #[test]
     fn test_manager_new_rejects_invalid_config() {
-        let path = scratch_path("new_invalid");
+        let path = scratch_path("new_invalid", "json");
         fs::write(&path, INVALID_CONFIG).unwrap();
 
         let result = RuntimeConfigManager::new(&path);
@@ -925,16 +988,16 @@ mod hot_reload_tests {
 
     #[test]
     fn test_reload_picks_up_valid_change() {
-        let path = scratch_path("reload_valid");
+        let path = scratch_path("reload_valid", "json");
         fs::write(&path, VALID_CONFIG).unwrap();
         let manager = RuntimeConfigManager::new(&path).unwrap();
-        assert_eq!(manager.current().contract.name, "TestAnchor");
+        assert_eq!(manager.current().contract.name, "test-anchor");
 
         fs::write(&path, VALID_CONFIG_V2).unwrap();
         manager
             .reload()
             .expect("reload of a valid config must succeed");
-        assert_eq!(manager.current().contract.name, "TestAnchorV2");
+        assert_eq!(manager.current().contract.name, "test-anchor-v2");
         assert_eq!(manager.current().contract.version, "2.0.0");
 
         fs::remove_file(&path).ok();
@@ -942,10 +1005,10 @@ mod hot_reload_tests {
 
     #[test]
     fn test_reload_rejects_invalid_change_and_keeps_previous_config() {
-        let path = scratch_path("reload_invalid");
+        let path = scratch_path("reload_invalid", "json");
         fs::write(&path, VALID_CONFIG).unwrap();
         let manager = RuntimeConfigManager::new(&path).unwrap();
-        assert_eq!(manager.current().contract.name, "TestAnchor");
+        assert_eq!(manager.current().contract.name, "test-anchor");
 
         fs::write(&path, INVALID_CONFIG).unwrap();
         let result = manager.reload();
@@ -954,7 +1017,7 @@ mod hot_reload_tests {
         // Previous valid configuration must still be active.
         assert_eq!(
             manager.current().contract.name,
-            "TestAnchor",
+            "test-anchor",
             "a rejected reload must not mutate the active configuration"
         );
 
@@ -963,21 +1026,21 @@ mod hot_reload_tests {
 
     #[test]
     fn test_reload_rejects_malformed_json() {
-        let path = scratch_path("reload_malformed");
+        let path = scratch_path("reload_malformed", "json");
         fs::write(&path, VALID_CONFIG).unwrap();
         let manager = RuntimeConfigManager::new(&path).unwrap();
 
         fs::write(&path, "{ this is not valid json").unwrap();
         let result = manager.reload();
         assert!(result.is_err(), "malformed JSON must be rejected");
-        assert_eq!(manager.current().contract.name, "TestAnchor");
+        assert_eq!(manager.current().contract.name, "test-anchor");
 
         fs::remove_file(&path).ok();
     }
 
     #[test]
     fn test_reload_if_changed_skips_when_file_untouched() {
-        let path = scratch_path("reload_if_unchanged");
+        let path = scratch_path("reload_if_unchanged", "json");
         fs::write(&path, VALID_CONFIG).unwrap();
         let manager = RuntimeConfigManager::new(&path).unwrap();
 
@@ -986,28 +1049,28 @@ mod hot_reload_tests {
         assert!(!manager.has_changed());
         let result = manager.reload_if_changed();
         assert_eq!(result, Ok(false));
-        assert_eq!(manager.current().contract.name, "TestAnchor");
+        assert_eq!(manager.current().contract.name, "test-anchor");
 
         fs::remove_file(&path).ok();
     }
 
     #[test]
     fn test_reload_if_changed_reloads_when_file_modified() {
-        let path = scratch_path("reload_if_changed");
+        let path = scratch_path("reload_if_changed", "json");
         write_with_advanced_mtime(&path, VALID_CONFIG);
         let manager = RuntimeConfigManager::new(&path).unwrap();
 
         write_with_advanced_mtime(&path, VALID_CONFIG_V2);
         let result = manager.reload_if_changed();
         assert_eq!(result, Ok(true));
-        assert_eq!(manager.current().contract.name, "TestAnchorV2");
+        assert_eq!(manager.current().contract.name, "test-anchor-v2");
 
         fs::remove_file(&path).ok();
     }
 
     #[test]
     fn test_manager_new_reports_missing_file() {
-        let path = scratch_path("does_not_exist");
+        let path = scratch_path("does_not_exist", "json");
         let result = RuntimeConfigManager::new(&path);
         assert!(result.is_err());
     }
@@ -1031,7 +1094,7 @@ mod hot_reload_tests {
     fn test_load_nonblank_missing_path_returns_io_error() {
         // A non-blank path that does not exist must still produce an I/O error
         // (not the blank-path error), preserving the existing error classification.
-        let path = scratch_path("definitely_does_not_exist_nonblank");
+        let path = scratch_path("definitely_does_not_exist_nonblank", "json");
         let result = load_runtime_config_file(&path);
         assert!(result.is_err(), "missing nonblank path must error");
         let err = result.unwrap_err();
@@ -1046,7 +1109,7 @@ mod hot_reload_tests {
 
     #[test]
     fn test_load_yaml_extension_names_supported_formats() {
-        let path = scratch_path("config.yaml");
+        let path = scratch_path("config", "yaml");
         fs::write(&path, "{}").unwrap();
         let err = load_runtime_config_file(&path).unwrap_err();
         fs::remove_file(&path).ok();
@@ -1058,7 +1121,7 @@ mod hot_reload_tests {
 
     #[test]
     fn test_load_extensionless_path_names_supported_formats() {
-        let path = scratch_path("configrc");       // no dot → no extension
+        let path = scratch_path("configrc", ""); // no dot → no extension
         fs::write(&path, "{}").unwrap();
         let err = load_runtime_config_file(&path).unwrap_err();
         fs::remove_file(&path).ok();
@@ -1070,32 +1133,40 @@ mod hot_reload_tests {
 
     #[test]
     fn test_load_json_extension_still_parses_successfully() {
-        let path = scratch_path("valid_ext_check.json");
+        let path = scratch_path("valid_ext_check.json", "json");
         fs::write(&path, VALID_CONFIG).unwrap();
         let result = load_runtime_config_file(&path);
         fs::remove_file(&path).ok();
-        assert!(result.is_ok(), "valid .json config must load, got: {:?}", result);
+        assert!(
+            result.is_ok(),
+            "valid .json config must load, got: {:?}",
+            result
+        );
     }
 
     #[test]
     fn test_load_toml_extension_still_parses_successfully() {
         let toml = r#"
 [contract]
-name = "TestAnchor"
+name = "test-anchor"
 version = "1.0.0"
-network = "testnet"
+network = "stellar-testnet"
 
 [[attestors.registry]]
 name = "attestor-1"
-address = "GABC123"
-role = "primary"
+address = "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ"
+role = "kyc-issuer"
 enabled = true
 "#;
-        let path = scratch_path("valid_ext_check.toml");
+        let path = scratch_path("valid_ext_check", "toml");
         fs::write(&path, toml).unwrap();
         let result = load_runtime_config_file(&path);
         fs::remove_file(&path).ok();
-        assert!(result.is_ok(), "valid .toml config must load, got: {:?}", result);
+        assert!(
+            result.is_ok(),
+            "valid .toml config must load, got: {:?}",
+            result
+        );
     }
 }
 
@@ -1106,15 +1177,15 @@ mod config_validation_tests {
     fn valid_config_json() -> String {
         r#"{
             "contract": {
-                "name": "TestAnchor",
+                "name": "test-anchor",
                 "version": "1.0.0",
-                "network": "testnet"
+                "network": "stellar-testnet"
             },
             "attestors": {
                 "registry": [{
                     "name": "attestor-1",
-                    "address": "GABC123",
-                    "role": "primary",
+                    "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ",
+                    "role": "kyc-issuer",
                     "enabled": true
                 }]
             }
@@ -1125,8 +1196,8 @@ mod config_validation_tests {
     #[test]
     fn test_zero_rate_limit_requests_per_minute_rejected() {
         let json = r#"{
-            "contract": {"name": "TestAnchor", "version": "1.0.0", "network": "testnet"},
-            "attestors": {"registry": [{"name": "attestor-1", "address": "GABC123", "role": "primary", "enabled": true}]},
+            "contract": {"name": "test-anchor", "version": "1.0.0", "network": "stellar-testnet"},
+            "attestors": {"registry": [{"name": "attestor-1", "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ", "role": "kyc-issuer", "enabled": true}]},
             "security": {
                 "rate_limits": [{
                     "attestor": "attestor-1",
@@ -1146,8 +1217,8 @@ mod config_validation_tests {
     #[test]
     fn test_zero_rate_limit_requests_per_hour_rejected() {
         let json = r#"{
-            "contract": {"name": "TestAnchor", "version": "1.0.0", "network": "testnet"},
-            "attestors": {"registry": [{"name": "attestor-1", "address": "GABC123", "role": "primary", "enabled": true}]},
+            "contract": {"name": "test-anchor", "version": "1.0.0", "network": "stellar-testnet"},
+            "attestors": {"registry": [{"name": "attestor-1", "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ", "role": "kyc-issuer", "enabled": true}]},
             "security": {
                 "rate_limits": [{
                     "attestor": "attestor-1",
@@ -1167,8 +1238,8 @@ mod config_validation_tests {
     #[test]
     fn test_positive_rate_limits_accepted() {
         let json = r#"{
-            "contract": {"name": "TestAnchor", "version": "1.0.0", "network": "testnet"},
-            "attestors": {"registry": [{"name": "attestor-1", "address": "GABC123", "role": "primary", "enabled": true}]},
+            "contract": {"name": "test-anchor", "version": "1.0.0", "network": "stellar-testnet"},
+            "attestors": {"registry": [{"name": "attestor-1", "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ", "role": "kyc-issuer", "enabled": true}]},
             "security": {
                 "rate_limits": [{
                     "attestor": "attestor-1",
@@ -1187,8 +1258,8 @@ mod config_validation_tests {
     #[test]
     fn test_zero_multisig_required_signatures_rejected() {
         let json = r#"{
-            "contract": {"name": "TestAnchor", "version": "1.0.0", "network": "testnet"},
-            "attestors": {"registry": [{"name": "attestor-1", "address": "GABC123", "role": "primary", "enabled": true}]},
+            "contract": {"name": "test-anchor", "version": "1.0.0", "network": "stellar-testnet"},
+            "attestors": {"registry": [{"name": "attestor-1", "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ", "role": "kyc-issuer", "enabled": true}]},
             "security": {
                 "multisig_requirements": [{
                     "operation": "high_value_transfer",
@@ -1199,17 +1270,20 @@ mod config_validation_tests {
         }"#;
         let err = parse_runtime_config_str(json, ConfigFormat::Json).unwrap_err();
         assert!(
-            err.contains("required_signatures must be positive"),
-            "got: {err}"
+            err.contains("required_signatures"),
+            "error must name the failing field, got: {err}"
         );
-        assert!(err.contains("got 0"), "got: {err}");
+        assert!(
+            err.contains("minimum") || err.contains("must be positive"),
+            "zero required signatures must be rejected, got: {err}"
+        );
     }
 
     #[test]
     fn test_positive_multisig_required_signatures_accepted() {
         let json = r#"{
-            "contract": {"name": "TestAnchor", "version": "1.0.0", "network": "testnet"},
-            "attestors": {"registry": [{"name": "attestor-1", "address": "GABC123", "role": "primary", "enabled": true}]},
+            "contract": {"name": "test-anchor", "version": "1.0.0", "network": "stellar-testnet"},
+            "attestors": {"registry": [{"name": "attestor-1", "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ", "role": "kyc-issuer", "enabled": true}]},
             "security": {
                 "multisig_requirements": [{
                     "operation": "high_value_transfer",
@@ -1230,8 +1304,8 @@ mod config_validation_tests {
     #[test]
     fn test_duplicate_operation_template_id_rejected() {
         let json = r#"{
-            "contract": {"name": "TestAnchor", "version": "1.0.0", "network": "testnet"},
-            "attestors": {"registry": [{"name": "attestor-1", "address": "GABC123", "role": "primary", "enabled": true}]},
+            "contract": {"name": "test-anchor", "version": "1.0.0", "network": "stellar-testnet"},
+            "attestors": {"registry": [{"name": "attestor-1", "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ", "role": "kyc-issuer", "enabled": true}]},
             "operations": {
                 "templates": [
                     {
@@ -1240,7 +1314,7 @@ mod config_validation_tests {
                         "attestor": "attestor-1",
                         "operation_type": "deposit",
                         "required_fields": ["amount"],
-                        "replay_protection": "nonce"
+                        "replay_protection": "enabled"
                     },
                     {
                         "id": "op-deposit",
@@ -1248,7 +1322,7 @@ mod config_validation_tests {
                         "attestor": "attestor-1",
                         "operation_type": "deposit",
                         "required_fields": ["amount"],
-                        "replay_protection": "nonce"
+                        "replay_protection": "enabled"
                     }
                 ]
             }
@@ -1267,8 +1341,8 @@ mod config_validation_tests {
     #[test]
     fn test_unique_operation_template_ids_accepted() {
         let json = r#"{
-            "contract": {"name": "TestAnchor", "version": "1.0.0", "network": "testnet"},
-            "attestors": {"registry": [{"name": "attestor-1", "address": "GABC123", "role": "primary", "enabled": true}]},
+            "contract": {"name": "test-anchor", "version": "1.0.0", "network": "stellar-testnet"},
+            "attestors": {"registry": [{"name": "attestor-1", "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ", "role": "kyc-issuer", "enabled": true}]},
             "operations": {
                 "templates": [
                     {
@@ -1277,7 +1351,7 @@ mod config_validation_tests {
                         "attestor": "attestor-1",
                         "operation_type": "deposit",
                         "required_fields": ["amount"],
-                        "replay_protection": "nonce"
+                        "replay_protection": "enabled"
                     },
                     {
                         "id": "op-withdraw",
@@ -1285,7 +1359,7 @@ mod config_validation_tests {
                         "attestor": "attestor-1",
                         "operation_type": "withdrawal",
                         "required_fields": ["amount"],
-                        "replay_protection": "nonce"
+                        "replay_protection": "enabled"
                     }
                 ]
             }

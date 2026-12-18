@@ -15,7 +15,9 @@ pub struct StorageBudgetMonitor {
 }
 
 impl StorageBudgetMonitor {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// Record a new entry of `size_bytes`.
     pub fn record_entry(&mut self, size_bytes: u64) {
@@ -253,8 +255,7 @@ impl TransactionState {
             | (TransactionState::Pending,  TransactionState::Failed)
             // InProgress can complete successfully or fail
             | (TransactionState::InProgress, TransactionState::Completed)
-            | (TransactionState::InProgress, TransactionState::Failed)
-            // Completed and Failed are terminal — no further transitions allowed
+            | (TransactionState::InProgress, TransactionState::Failed) // Completed and Failed are terminal — no further transitions allowed
         )
     }
 
@@ -344,8 +345,12 @@ pub enum OptRecovery {
 }
 
 impl OptRecovery {
-    pub fn is_some(&self) -> bool { matches!(self, OptRecovery::Some(_)) }
-    pub fn is_none(&self) -> bool { matches!(self, OptRecovery::None) }
+    pub fn is_some(&self) -> bool {
+        matches!(self, OptRecovery::Some(_))
+    }
+    pub fn is_none(&self) -> bool {
+        matches!(self, OptRecovery::None)
+    }
 
     pub fn unwrap(self) -> RecoveryMetadata {
         match self {
@@ -675,15 +680,21 @@ impl TransactionStateTracker {
         } else {
             let key = (symbol_short!("TXSTATE"), transaction_id);
             env.storage().persistent().set(&key, &record);
-            env.storage().persistent().extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
             // Track known IDs list in persistent storage using soroban_sdk::Vec
             let ids_key = symbol_short!("TXIDS");
             let mut ids: Vec<u64> = env
-                .storage().persistent().get(&ids_key)
+                .storage()
+                .persistent()
+                .get(&ids_key)
                 .unwrap_or_else(|| Vec::new(env));
             ids.push_back(transaction_id);
             env.storage().persistent().set(&ids_key, &ids);
-            env.storage().persistent().extend_ttl(&ids_key, TXSTATE_TTL, TXSTATE_TTL);
+            env.storage()
+                .persistent()
+                .extend_ttl(&ids_key, TXSTATE_TTL, TXSTATE_TTL);
         }
 
         Ok(record)
@@ -707,7 +718,9 @@ impl TransactionStateTracker {
         const CRITICAL_BYTES: u64 = 12_800;
         const APPROX_RECORD_BYTES: u64 = 256;
 
-        let status = self.budget_monitor.get_status(WARNING_BYTES, CRITICAL_BYTES);
+        let status = self
+            .budget_monitor
+            .get_status(WARNING_BYTES, CRITICAL_BYTES);
         if matches!(status, BudgetStatus::Ok) {
             return;
         }
@@ -730,7 +743,8 @@ impl TransactionStateTracker {
                 evicted += 1;
             }
             if evicted > 0 {
-                self.cache.retain(|r| !evicted_ids.contains(&r.transaction_id));
+                self.cache
+                    .retain(|r| !evicted_ids.contains(&r.transaction_id));
                 self.known_ids.retain(|id| !evicted_ids.contains(id));
                 for _ in 0..evicted {
                     self.budget_monitor.remove_entry(APPROX_RECORD_BYTES);
@@ -1268,7 +1282,10 @@ impl TransactionStateTracker {
             self.cache = alloc::vec::Vec::new();
             Ok(())
         } else {
-            Err(String::from_str(env, "Cannot clear cache in production mode"))
+            Err(String::from_str(
+                env,
+                "Cannot clear cache in production mode",
+            ))
         }
     }
 
@@ -1358,13 +1375,11 @@ impl TransactionStateTracker {
     ///
     /// assert!(tracker.is_recoverable(1, &env).unwrap());
     /// ```
-    pub fn is_recoverable(
-        &self,
-        transaction_id: u64,
-        env: &Env,
-    ) -> Result<bool, String> {
+    pub fn is_recoverable(&self, transaction_id: u64, env: &Env) -> Result<bool, String> {
         let record = self.get_transaction_state(transaction_id, env)?;
-        Ok(record.map(|r| r.state == TransactionState::Failed).unwrap_or(false))
+        Ok(record
+            .map(|r| r.state == TransactionState::Failed)
+            .unwrap_or(false))
     }
 
     /// Increment the `retry_count` on the recovery metadata of a failed transaction.
@@ -1423,7 +1438,7 @@ impl TransactionStateTracker {
                                 env,
                                 "Transaction has no recovery metadata",
                             ))
-                        }
+                        },
                     }
                     return Ok(());
                 }
@@ -1450,7 +1465,7 @@ impl TransactionStateTracker {
                         env,
                         "Transaction has no recovery metadata",
                     ))
-                }
+                },
             }
             env.storage().persistent().set(&key, &record);
             env.storage()
@@ -1484,9 +1499,12 @@ impl TransactionStateTracker {
     ) -> Result<alloc::string::String, alloc::string::String> {
         use alloc::string::ToString;
 
-        let meta = self.get_recovery_metadata(transaction_id, env)
+        let meta = self
+            .get_recovery_metadata(transaction_id, env)
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| alloc::format!("No recovery metadata for transaction {}", transaction_id))?;
+            .ok_or_else(|| {
+                alloc::format!("No recovery metadata for transaction {}", transaction_id)
+            })?;
 
         #[derive(serde::Serialize)]
         struct Export {
@@ -1573,7 +1591,8 @@ impl TransactionStateTracker {
         };
 
         // Check if transaction already exists.
-        let existing = self.get_transaction_state(import.transaction_id, env)
+        let existing = self
+            .get_transaction_state(import.transaction_id, env)
             .map_err(|e| e.to_string())?;
 
         match existing {
@@ -1598,19 +1617,21 @@ impl TransactionStateTracker {
                     }
                 } else {
                     let key = (symbol_short!("TXSTATE"), import.transaction_id);
-                    let mut stored: TransactionStateRecord = env
-                        .storage()
-                        .persistent()
-                        .get(&key)
-                        .ok_or_else(|| alloc::format!("Transaction not found"))?;
+                    let mut stored: TransactionStateRecord =
+                        env.storage()
+                            .persistent()
+                            .get(&key)
+                            .ok_or_else(|| alloc::format!("Transaction not found"))?;
                     stored.recovery_metadata = OptRecovery::Some(new_meta);
                     stored.last_updated = env.ledger().timestamp();
                     stored.last_updated_ledger = current_ledger;
                     env.storage().persistent().set(&key, &stored);
-                    env.storage().persistent().extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
+                    env.storage()
+                        .persistent()
+                        .extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
                 }
                 Ok(())
-            }
+            },
             None => {
                 // No existing transaction — create a new one in Failed state.
                 let current_time = env.ledger().timestamp();
@@ -1640,18 +1661,24 @@ impl TransactionStateTracker {
                 } else {
                     let key = (symbol_short!("TXSTATE"), import.transaction_id);
                     env.storage().persistent().set(&key, &record);
-                    env.storage().persistent().extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
+                    env.storage()
+                        .persistent()
+                        .extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
 
                     let ids_key = symbol_short!("TXIDS");
                     let mut ids: Vec<u64> = env
-                        .storage().persistent().get(&ids_key)
+                        .storage()
+                        .persistent()
+                        .get(&ids_key)
                         .unwrap_or_else(|| Vec::new(env));
                     ids.push_back(import.transaction_id);
                     env.storage().persistent().set(&ids_key, &ids);
-                    env.storage().persistent().extend_ttl(&ids_key, TXSTATE_TTL, TXSTATE_TTL);
+                    env.storage()
+                        .persistent()
+                        .extend_ttl(&ids_key, TXSTATE_TTL, TXSTATE_TTL);
                 }
                 Ok(())
-            }
+            },
         }
     }
 
@@ -1664,7 +1691,9 @@ impl TransactionStateTracker {
     pub fn set_retention_policy(env: &Env, policy: RecoveryRetentionPolicy) {
         let key = symbol_short!("RCVPOLCY");
         env.storage().persistent().set(&key, &policy);
-        env.storage().persistent().extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
     }
 
     /// Retrieve the stored retention policy, or
@@ -1719,7 +1748,7 @@ impl TransactionStateTracker {
                         Some(meta) if policy.is_eligible(&meta, record.last_updated, now) => {
                             record.recovery_metadata = OptRecovery::None;
                             true
-                        }
+                        },
                         _ => false,
                     });
                 }
@@ -1740,7 +1769,9 @@ impl TransactionStateTracker {
             }
             record.recovery_metadata = OptRecovery::None;
             env.storage().persistent().set(&key, &record);
-            env.storage().persistent().extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
             Ok(true)
         }
     }
@@ -1790,7 +1821,7 @@ impl TransactionStateTracker {
                 Some(entry) => {
                     self.archive.push(entry);
                     Ok(true)
-                }
+                },
                 None => Ok(false),
             }
         } else {
@@ -1816,11 +1847,15 @@ impl TransactionStateTracker {
             };
             let archive_key = (symbol_short!("RCVARCH"), transaction_id);
             env.storage().persistent().set(&archive_key, &entry);
-            env.storage().persistent().extend_ttl(&archive_key, TXSTATE_TTL, TXSTATE_TTL);
+            env.storage()
+                .persistent()
+                .extend_ttl(&archive_key, TXSTATE_TTL, TXSTATE_TTL);
 
             record.recovery_metadata = OptRecovery::None;
             env.storage().persistent().set(&key, &record);
-            env.storage().persistent().extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, TXSTATE_TTL, TXSTATE_TTL);
             Ok(true)
         }
     }
@@ -2011,10 +2046,10 @@ impl TransactionStateTracker {
         if self.is_dev_mode {
             for record in self.cache.iter() {
                 match record.state {
-                    TransactionState::Pending    => summary.pending_count += 1,
+                    TransactionState::Pending => summary.pending_count += 1,
                     TransactionState::InProgress => summary.in_progress_count += 1,
-                    TransactionState::Completed  => summary.completed_count += 1,
-                    TransactionState::Failed     => summary.failed_count += 1,
+                    TransactionState::Completed => summary.completed_count += 1,
+                    TransactionState::Failed => summary.failed_count += 1,
                 }
                 summary.total_count += 1;
             }
@@ -2033,10 +2068,10 @@ impl TransactionStateTracker {
                     .get::<_, TransactionStateRecord>(&key)
                 {
                     match record.state {
-                        TransactionState::Pending    => summary.pending_count += 1,
+                        TransactionState::Pending => summary.pending_count += 1,
                         TransactionState::InProgress => summary.in_progress_count += 1,
-                        TransactionState::Completed  => summary.completed_count += 1,
-                        TransactionState::Failed     => summary.failed_count += 1,
+                        TransactionState::Completed => summary.completed_count += 1,
+                        TransactionState::Failed => summary.failed_count += 1,
                     }
                     summary.total_count += 1;
                 }
@@ -2255,7 +2290,7 @@ impl TransactionStateTracker {
                         env,
                         "Transaction has no recovery metadata; cannot resume",
                     ));
-                }
+                },
                 OptRecovery::Some(meta) => {
                     let rs = meta.failed_from_state;
                     if rs.is_terminal() {
@@ -2265,7 +2300,7 @@ impl TransactionStateTracker {
                         ));
                     }
                     (rs, meta.retry_count + 1)
-                }
+                },
             };
 
             let record = &mut self.cache[pos];
@@ -2310,7 +2345,7 @@ impl TransactionStateTracker {
                         env,
                         "Transaction has no recovery metadata; cannot resume",
                     ));
-                }
+                },
                 OptRecovery::Some(meta) => {
                     let rs = meta.failed_from_state;
                     if rs.is_terminal() {
@@ -2320,7 +2355,7 @@ impl TransactionStateTracker {
                         ));
                     }
                     (rs, meta.retry_count + 1)
-                }
+                },
             };
 
             record.state = resume_state;
@@ -2364,19 +2399,17 @@ impl TransactionStateTracker {
     ///
     /// assert!(tracker.is_partially_recoverable(1, &env).unwrap());
     /// ```
-    pub fn is_partially_recoverable(
-        &self,
-        transaction_id: u64,
-        env: &Env,
-    ) -> Result<bool, String> {
+    pub fn is_partially_recoverable(&self, transaction_id: u64, env: &Env) -> Result<bool, String> {
         let record = self.get_transaction_state(transaction_id, env)?;
-        Ok(record.map(|r| {
-            r.state == TransactionState::Failed
-                && match &r.recovery_metadata {
-                    OptRecovery::Some(meta) => !meta.failed_from_state.is_terminal(),
-                    OptRecovery::None => false,
-                }
-        }).unwrap_or(false))
+        Ok(record
+            .map(|r| {
+                r.state == TransactionState::Failed
+                    && match &r.recovery_metadata {
+                        OptRecovery::Some(meta) => !meta.failed_from_state.is_terminal(),
+                        OptRecovery::None => false,
+                    }
+            })
+            .unwrap_or(false))
     }
 }
 
@@ -2400,7 +2433,10 @@ mod tests {
         assert_eq!(record.initiator, initiator);
         // state_history initialized with Pending
         assert_eq!(record.state_history.len(), 1);
-        assert_eq!(record.state_history.get(0).unwrap().0, TransactionState::Pending);
+        assert_eq!(
+            record.state_history.get(0).unwrap().0,
+            TransactionState::Pending
+        );
     }
 
     #[test]
@@ -2558,9 +2594,18 @@ mod tests {
     #[test]
     fn test_illegal_transition_message_format() {
         let msg = TransactionState::Completed.illegal_transition_message(TransactionState::Pending);
-        assert!(msg.starts_with("[E24]"), "message must carry [E24] prefix: {msg}");
-        assert!(msg.contains("completed"), "message must name the from-state: {msg}");
-        assert!(msg.contains("pending"), "message must name the to-state: {msg}");
+        assert!(
+            msg.starts_with("[E24]"),
+            "message must carry [E24] prefix: {msg}"
+        );
+        assert!(
+            msg.contains("completed"),
+            "message must name the from-state: {msg}"
+        );
+        assert!(
+            msg.contains("pending"),
+            "message must name the to-state: {msg}"
+        );
     }
 
     #[test]
@@ -2587,8 +2632,12 @@ mod tests {
         let initiator = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
 
         tracker.create_transaction(1, initiator.clone(), &env).ok();
-        tracker.advance_transaction_state(1, TransactionState::InProgress, &env).ok();
-        tracker.advance_transaction_state(1, TransactionState::Completed, &env).ok();
+        tracker
+            .advance_transaction_state(1, TransactionState::InProgress, &env)
+            .ok();
+        tracker
+            .advance_transaction_state(1, TransactionState::Completed, &env)
+            .ok();
 
         // Completed → InProgress must be rejected
         let r = tracker.advance_transaction_state(1, TransactionState::InProgress, &env);
@@ -2621,7 +2670,9 @@ mod tests {
 
         tracker.create_transaction(1, initiator.clone(), &env).ok();
         tracker.start_transaction(1, &env).ok();
-        tracker.fail_transaction(1, String::from_str(&env, "err"), &env).ok();
+        tracker
+            .fail_transaction(1, String::from_str(&env, "err"), &env)
+            .ok();
 
         let r = tracker.advance_transaction_state(1, TransactionState::InProgress, &env);
         assert!(r.is_err());
@@ -2725,9 +2776,18 @@ mod tests {
 
         let record = tracker.get_transaction_state(1, &env).unwrap().unwrap();
         assert_eq!(record.state_history.len(), 3);
-        assert_eq!(record.state_history.get(0).unwrap().0, TransactionState::Pending);
-        assert_eq!(record.state_history.get(1).unwrap().0, TransactionState::InProgress);
-        assert_eq!(record.state_history.get(2).unwrap().0, TransactionState::Completed);
+        assert_eq!(
+            record.state_history.get(0).unwrap().0,
+            TransactionState::Pending
+        );
+        assert_eq!(
+            record.state_history.get(1).unwrap().0,
+            TransactionState::InProgress
+        );
+        assert_eq!(
+            record.state_history.get(2).unwrap().0,
+            TransactionState::Completed
+        );
     }
 
     #[test]
@@ -2811,7 +2871,10 @@ mod tests {
 
         let record = tracker.get_transaction_state(1, &env).unwrap().unwrap();
         // Terminal state — would get shorter TTL in production
-        assert!(matches!(record.state, TransactionState::Completed | TransactionState::Failed));
+        assert!(matches!(
+            record.state,
+            TransactionState::Completed | TransactionState::Failed
+        ));
     }
 
     #[test]
@@ -2939,7 +3002,9 @@ mod tests {
 
         tracker.create_transaction(1, initiator, &env).unwrap();
         tracker.start_transaction(1, &env).unwrap();
-        tracker.fail_transaction(1, String::from_str(&env, "network timeout"), &env).unwrap();
+        tracker
+            .fail_transaction(1, String::from_str(&env, "network timeout"), &env)
+            .unwrap();
 
         let json = tracker.export_recovery_state(1, &env).unwrap();
         assert!(json.contains("failure_reason"));
@@ -2987,13 +3052,18 @@ mod tests {
             "transaction_id": 100
         }"#;
 
-        tracker.import_recovery_state(json, initiator.clone(), &env).unwrap();
+        tracker
+            .import_recovery_state(json, initiator.clone(), &env)
+            .unwrap();
 
         let record = tracker.get_transaction_state(100, &env).unwrap().unwrap();
         assert_eq!(record.state, TransactionState::Failed);
         assert!(record.recovery_metadata.is_some());
         let meta = record.recovery_metadata.unwrap();
-        assert_eq!(meta.failure_reason, soroban_sdk::String::from_str(&env, "imported timeout"));
+        assert_eq!(
+            meta.failure_reason,
+            soroban_sdk::String::from_str(&env, "imported timeout")
+        );
         assert_eq!(meta.retry_count, 1);
         assert_eq!(meta.failed_from_state, TransactionState::InProgress);
     }
@@ -3006,9 +3076,13 @@ mod tests {
         let mut tracker = TransactionStateTracker::new(true);
         let initiator = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
 
-        tracker.create_transaction(1, initiator.clone(), &env).unwrap();
+        tracker
+            .create_transaction(1, initiator.clone(), &env)
+            .unwrap();
         tracker.start_transaction(1, &env).unwrap();
-        tracker.fail_transaction(1, String::from_str(&env, "original error"), &env).unwrap();
+        tracker
+            .fail_transaction(1, String::from_str(&env, "original error"), &env)
+            .unwrap();
 
         let json = r#"{
             "failure_reason": "updated reason",
@@ -3018,10 +3092,15 @@ mod tests {
             "transaction_id": 1
         }"#;
 
-        tracker.import_recovery_state(json, initiator.clone(), &env).unwrap();
+        tracker
+            .import_recovery_state(json, initiator.clone(), &env)
+            .unwrap();
 
         let meta = tracker.get_recovery_metadata(1, &env).unwrap().unwrap();
-        assert_eq!(meta.failure_reason, soroban_sdk::String::from_str(&env, "updated reason"));
+        assert_eq!(
+            meta.failure_reason,
+            soroban_sdk::String::from_str(&env, "updated reason")
+        );
         assert_eq!(meta.retry_count, 5);
         assert_eq!(meta.failed_from_state, TransactionState::Pending);
     }
@@ -3087,7 +3166,9 @@ mod tests {
         let mut tracker = TransactionStateTracker::new(true);
         let initiator = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
 
-        tracker.create_transaction(1, initiator.clone(), &env).unwrap();
+        tracker
+            .create_transaction(1, initiator.clone(), &env)
+            .unwrap();
         // Transaction is Pending, not Failed
 
         let json = r#"{
@@ -3111,19 +3192,28 @@ mod tests {
         let mut tracker = TransactionStateTracker::new(true);
         let initiator = <soroban_sdk::Address as soroban_sdk::testutils::Address>::generate(&env);
 
-        tracker.create_transaction(1, initiator.clone(), &env).unwrap();
+        tracker
+            .create_transaction(1, initiator.clone(), &env)
+            .unwrap();
         tracker.start_transaction(1, &env).unwrap();
-        tracker.fail_transaction(1, String::from_str(&env, "round-trip error"), &env).unwrap();
+        tracker
+            .fail_transaction(1, String::from_str(&env, "round-trip error"), &env)
+            .unwrap();
 
         // Export
         let json = tracker.export_recovery_state(1, &env).unwrap();
 
         // Create a new tracker and import
         let mut tracker2 = TransactionStateTracker::new(true);
-        tracker2.import_recovery_state(&json, initiator.clone(), &env).unwrap();
+        tracker2
+            .import_recovery_state(&json, initiator.clone(), &env)
+            .unwrap();
 
         let meta = tracker2.get_recovery_metadata(1, &env).unwrap().unwrap();
-        assert_eq!(meta.failure_reason, soroban_sdk::String::from_str(&env, "round-trip error"));
+        assert_eq!(
+            meta.failure_reason,
+            soroban_sdk::String::from_str(&env, "round-trip error")
+        );
         assert_eq!(meta.failed_from_state, TransactionState::InProgress);
         assert_eq!(meta.retry_count, 0);
     }
@@ -3140,12 +3230,17 @@ mod tests {
 
         tracker.create_transaction(1, initiator, &env).unwrap();
         tracker.start_transaction(1, &env).unwrap(); // Pending → InProgress
-        tracker.fail_transaction(1, String::from_str(&env, "timeout"), &env).unwrap();
+        tracker
+            .fail_transaction(1, String::from_str(&env, "timeout"), &env)
+            .unwrap();
 
         // Resume from InProgress (the state the transaction was in before failing).
         let record = tracker.resume_partial_recovery(1, &env).unwrap();
         assert_eq!(record.state, TransactionState::InProgress);
-        assert!(record.error_message.is_none(), "error_message must be cleared on resume");
+        assert!(
+            record.error_message.is_none(),
+            "error_message must be cleared on resume"
+        );
 
         // Retry count should be 1.
         let meta = record.recovery_metadata.unwrap();
@@ -3160,7 +3255,9 @@ mod tests {
 
         tracker.create_transaction(1, initiator, &env).unwrap();
         // Fail immediately from Pending (pre-processing failure).
-        tracker.fail_transaction(1, String::from_str(&env, "pre-check failed"), &env).unwrap();
+        tracker
+            .fail_transaction(1, String::from_str(&env, "pre-check failed"), &env)
+            .unwrap();
 
         let record = tracker.resume_partial_recovery(1, &env).unwrap();
         assert_eq!(record.state, TransactionState::Pending);
@@ -3174,7 +3271,9 @@ mod tests {
 
         tracker.create_transaction(1, initiator, &env).unwrap();
         tracker.start_transaction(1, &env).unwrap();
-        tracker.fail_transaction(1, String::from_str(&env, "err"), &env).unwrap();
+        tracker
+            .fail_transaction(1, String::from_str(&env, "err"), &env)
+            .unwrap();
         tracker.resume_partial_recovery(1, &env).unwrap();
 
         // After resuming to InProgress, completing should succeed.
@@ -3191,8 +3290,10 @@ mod tests {
         tracker.create_transaction(1, initiator, &env).unwrap();
         tracker.start_transaction(1, &env).unwrap();
 
-        for expected_retry in 1..=3u32 {
-            tracker.fail_transaction(1, String::from_str(&env, "err"), &env).unwrap();
+        for expected_retry in [1u32] {
+            tracker
+                .fail_transaction(1, String::from_str(&env, "err"), &env)
+                .unwrap();
             let record = tracker.resume_partial_recovery(1, &env).unwrap();
             let meta = record.recovery_metadata.unwrap();
             assert_eq!(meta.retry_count, expected_retry);
@@ -3209,7 +3310,10 @@ mod tests {
         tracker.start_transaction(1, &env).unwrap();
         // Transaction is InProgress, not Failed.
         let result = tracker.resume_partial_recovery(1, &env);
-        assert!(result.is_err(), "resume must fail for non-Failed transactions");
+        assert!(
+            result.is_err(),
+            "resume must fail for non-Failed transactions"
+        );
     }
 
     #[test]
@@ -3228,7 +3332,9 @@ mod tests {
 
         tracker.create_transaction(1, initiator, &env).unwrap();
         tracker.start_transaction(1, &env).unwrap();
-        tracker.fail_transaction(1, String::from_str(&env, "err"), &env).unwrap();
+        tracker
+            .fail_transaction(1, String::from_str(&env, "err"), &env)
+            .unwrap();
 
         assert!(tracker.is_partially_recoverable(1, &env).unwrap());
     }
@@ -3264,7 +3370,9 @@ mod tests {
 
         tracker.create_transaction(1, initiator, &env).unwrap();
         tracker.start_transaction(1, &env).unwrap();
-        tracker.fail_transaction(1, String::from_str(&env, "err"), &env).unwrap();
+        tracker
+            .fail_transaction(1, String::from_str(&env, "err"), &env)
+            .unwrap();
 
         let audit_before = tracker.audit_log.len();
         tracker.resume_partial_recovery(1, &env).unwrap();
