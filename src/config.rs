@@ -557,6 +557,14 @@ fn validate_runtime_config(config: &RuntimeConfig) -> Result<(), String> {
     if config.contract.name.trim().is_empty() {
         return Err("contract.name cannot be empty or whitespace".to_string());
     }
+    // Whitespace-only version or network strings are not meaningful config values
+    // and most likely indicate a copy-paste or template-substitution error.
+    if config.contract.version.trim().is_empty() {
+        return Err("contract.version cannot be empty or whitespace".to_string());
+    }
+    if config.contract.network.trim().is_empty() {
+        return Err("contract.network cannot be empty or whitespace".to_string());
+    }
 
     if config.attestors.registry.is_empty() {
         return Err("attestors.registry cannot be empty".to_string());
@@ -647,6 +655,31 @@ fn validate_runtime_config(config: &RuntimeConfig) -> Result<(), String> {
 
     if let Some(proxy) = &config.proxy {
         proxy.validate().map_err(|err| format!("proxy: {err}"))?;
+    }
+
+    // Duplicate asset codes in stablecoin.reserve_composition produce ambiguous
+    // routing: the same asset cannot appear in two reserve slots.
+    if let Some(stablecoin) = &config.stablecoin {
+        if let Some(reserve_composition) = &stablecoin.reserve_composition {
+            let mut seen_assets: alloc::collections::BTreeSet<String> =
+                alloc::collections::BTreeSet::new();
+            for entry in reserve_composition {
+                let key = entry.asset.trim().to_ascii_uppercase();
+                if key.is_empty() {
+                    return Err(
+                        "stablecoin.reserve_composition entry asset cannot be empty or whitespace"
+                            .to_string(),
+                    );
+                }
+                if !seen_assets.insert(key.clone()) {
+                    return Err(format!(
+                        "duplicate asset '{}' in stablecoin.reserve_composition: \
+                         each asset must appear at most once",
+                        entry.asset
+                    ));
+                }
+            }
+        }
     }
 
     Ok(())
@@ -1482,6 +1515,147 @@ mod config_validation_tests {
             result.is_ok(),
             "valid config must still parse successfully, got: {:?}",
             result.err()
+        );
+    }
+
+    // ── Issue: whitespace-only contract fields ────────────────────────────────
+
+    #[test]
+    fn test_whitespace_only_contract_version_rejected() {
+        // A version string that is entirely whitespace is indistinguishable from
+        // an absent value and must be rejected with a clear field-level error.
+        let json = r#"{
+            "contract": {"name": "test-anchor", "version": "   ", "network": "stellar-testnet"},
+            "attestors": {"registry": [{"name": "attestor-1", "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ", "role": "kyc-issuer", "enabled": true}]}
+        }"#;
+        let err = parse_runtime_config_str(json, ConfigFormat::Json).unwrap_err();
+        assert!(
+            err.contains("contract.version"),
+            "error must name the offending field, got: {err}"
+        );
+        assert!(
+            err.contains("whitespace") || err.contains("empty"),
+            "error must describe the constraint, got: {err}"
+        );
+    }
+
+    #[test]
+    fn test_whitespace_only_contract_network_rejected() {
+        // A network string that is entirely whitespace must be rejected.
+        let json = r#"{
+            "contract": {"name": "test-anchor", "version": "1.0.0", "network": "  \t  "},
+            "attestors": {"registry": [{"name": "attestor-1", "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ", "role": "kyc-issuer", "enabled": true}]}
+        }"#;
+        let err = parse_runtime_config_str(json, ConfigFormat::Json).unwrap_err();
+        assert!(
+            err.contains("contract.network"),
+            "error must name the offending field, got: {err}"
+        );
+        assert!(
+            err.contains("whitespace") || err.contains("empty"),
+            "error must describe the constraint, got: {err}"
+        );
+    }
+
+    #[test]
+    fn test_non_whitespace_contract_version_and_network_accepted() {
+        // A config with non-whitespace version and network must continue to load.
+        let json = r#"{
+            "contract": {"name": "test-anchor", "version": "1.0.0", "network": "stellar-testnet"},
+            "attestors": {"registry": [{"name": "attestor-1", "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ", "role": "kyc-issuer", "enabled": true}]}
+        }"#;
+        assert!(
+            parse_runtime_config_str(json, ConfigFormat::Json).is_ok(),
+            "valid version and network must be accepted"
+        );
+    }
+
+    // ── Issue: duplicate assets in stablecoin.reserve_composition ────────────
+
+    fn stablecoin_config_json(reserve_composition: &str) -> String {
+        alloc::format!(
+            r#"{{
+                "contract": {{"name": "test-anchor", "version": "1.0.0", "network": "stellar-testnet"}},
+                "attestors": {{"registry": [{{"name": "attestor-1", "address": "GBBD6A7KNZF5WNWQEPZP5DYJD2AYUTLXRB6VXJ4RCX4RTNPPQVNF3GQ", "role": "kyc-issuer", "enabled": true}}]}},
+                "stablecoin": {{
+                    "name": "Test Stable",
+                    "symbol": "TUST",
+                    "decimals": 6,
+                    "reserve_currency": "USD",
+                    "reserve_composition": {reserve_composition}
+                }}
+            }}"#
+        )
+    }
+
+    #[test]
+    fn test_duplicate_reserve_asset_rejected() {
+        // Two entries with the same asset code (case-insensitive) must be rejected.
+        let json = stablecoin_config_json(
+            r#"[
+                {"asset": "USDC", "target_percentage": 60.0, "minimum_percentage": 50.0},
+                {"asset": "USDC", "target_percentage": 40.0, "minimum_percentage": 30.0}
+            ]"#,
+        );
+        let err = parse_runtime_config_str(&json, ConfigFormat::Json).unwrap_err();
+        assert!(
+            err.contains("duplicate asset"),
+            "error must name the constraint, got: {err}"
+        );
+        assert!(
+            err.contains("USDC"),
+            "error must name the duplicate asset, got: {err}"
+        );
+        assert!(
+            err.contains("reserve_composition"),
+            "error must reference the field, got: {err}"
+        );
+    }
+
+    #[test]
+    fn test_duplicate_reserve_asset_case_insensitive_rejected() {
+        // "usdc" and "USDC" refer to the same asset and must be caught.
+        let json = stablecoin_config_json(
+            r#"[
+                {"asset": "usdc", "target_percentage": 60.0, "minimum_percentage": 50.0},
+                {"asset": "USDC", "target_percentage": 40.0, "minimum_percentage": 30.0}
+            ]"#,
+        );
+        let err = parse_runtime_config_str(&json, ConfigFormat::Json).unwrap_err();
+        assert!(
+            err.contains("duplicate asset"),
+            "case-insensitive duplicate must be rejected, got: {err}"
+        );
+    }
+
+    #[test]
+    fn test_unique_reserve_assets_accepted() {
+        // A well-formed reserve composition with distinct assets must be accepted.
+        let json = stablecoin_config_json(
+            r#"[
+                {"asset": "USDC", "target_percentage": 60.0, "minimum_percentage": 50.0},
+                {"asset": "USDT", "target_percentage": 40.0, "minimum_percentage": 30.0}
+            ]"#,
+        );
+        let config = parse_runtime_config_str(&json, ConfigFormat::Json).unwrap();
+        let entries = config.stablecoin.unwrap().reserve_composition.unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].asset, "USDC");
+        assert_eq!(entries[1].asset, "USDT");
+    }
+
+    #[test]
+    fn test_whitespace_only_reserve_asset_rejected() {
+        // A reserve composition entry whose asset field is blank must be rejected.
+        let json = stablecoin_config_json(
+            r#"[
+                {"asset": "   ", "target_percentage": 60.0, "minimum_percentage": 50.0}
+            ]"#,
+        );
+        let err = parse_runtime_config_str(&json, ConfigFormat::Json).unwrap_err();
+        assert!(
+            err.contains("reserve_composition"),
+            "blank asset error must reference the field, got: {err}"
         );
     }
 }
