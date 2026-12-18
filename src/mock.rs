@@ -183,10 +183,10 @@ pub fn mock_price() -> RawPrice {
     }
 }
 
-/// Returns a valid non-expired [`RawFirmQuote`] for SEP-38 quote requests.
+/// Returns a valid [`RawFirmQuote`] for SEP-38 quote requests with a fixed test clock.
 ///
-/// The `expires_at` is set to a fixed future timestamp. Use
-/// [`MOCK_EXPIRES_AT`] when checking expiry logic in tests.
+/// The `expires_at` is fixed for deterministic tests. Pass a timestamp before
+/// [`MOCK_EXPIRES_AT`] when parsing, or use that boundary to test expiry.
 /// Asset codes use the plain uppercase form expected by [`request_firm_quote`].
 ///
 /// [`request_firm_quote`]: crate::sep38::request_firm_quote
@@ -600,5 +600,95 @@ pub fn mock_firm_quote_anchor_b() -> RawFirmQuote {
         buy_amount: "1005".to_string(),
         sell_asset: "XLM".to_string(),
         buy_asset: "USDC".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod fixture_completeness_tests {
+    use super::*;
+
+    #[test]
+    fn raw_deposit_response_fixtures_parse() {
+        assert!(crate::sep6::initiate_deposit(mock_deposit_response()).is_ok(), "mock_deposit_response");
+        assert!(crate::sep6::initiate_deposit(mock_deposit_response_minimal()).is_ok(), "mock_deposit_response_minimal");
+        assert!(crate::sep6::initiate_deposit(mock_deposit_response_full()).is_ok(), "mock_deposit_response_full");
+        assert!(crate::sep6::initiate_deposit(mock_deposit_response_anchor_a()).is_ok(), "mock_deposit_response_anchor_a");
+        assert!(crate::sep6::initiate_deposit(mock_deposit_response_anchor_b()).is_ok(), "mock_deposit_response_anchor_b");
+    }
+
+    #[test]
+    fn raw_withdrawal_response_fixtures_parse() {
+        assert!(crate::sep6::initiate_withdrawal(mock_withdrawal_response()).is_ok(), "mock_withdrawal_response");
+        assert!(crate::sep6::initiate_withdrawal(mock_withdrawal_response_minimal()).is_ok(), "mock_withdrawal_response_minimal");
+        assert!(crate::sep6::initiate_withdrawal(mock_withdrawal_response_full()).is_ok(), "mock_withdrawal_response_full");
+        assert!(crate::sep6::initiate_withdrawal(mock_withdrawal_response_large_limits()).is_ok(), "mock_withdrawal_response_large_limits");
+        assert!(crate::sep6::initiate_withdrawal(mock_withdrawal_response_completed()).is_ok(), "mock_withdrawal_response_completed");
+    }
+
+    #[test]
+    fn raw_transaction_response_fixtures_parse() {
+        assert!(crate::sep6::fetch_transaction_status(mock_transaction_response_expired()).is_ok());
+        assert!(crate::sep6::fetch_transaction_status(mock_transaction_response_pending()).is_ok(), "mock_transaction_response_pending");
+        assert!(crate::sep6::fetch_transaction_status(mock_transaction_response_completed()).is_ok(), "mock_transaction_response_completed");
+        assert!(crate::sep6::fetch_transaction_status(mock_transaction_response_failed()).is_ok(), "mock_transaction_response_failed");
+        assert!(crate::sep6::fetch_transaction_status(mock_transaction_response_pending_anchor()).is_ok(), "mock_transaction_response_pending_anchor");
+        assert!(crate::sep6::fetch_transaction_status(mock_transaction_response_pending_user_transfer_complete()).is_ok(), "mock_transaction_response_pending_user_transfer_complete");
+    }
+
+    #[test]
+    fn raw_interactive_deposit_response_fixtures_parse() {
+        assert!(crate::sep24::initiate_interactive_deposit(mock_interactive_deposit_response()).is_ok(), "mock_interactive_deposit_response");
+    }
+
+    #[test]
+    fn raw_interactive_withdrawal_response_fixtures_parse() {
+        assert!(crate::sep24::initiate_interactive_withdrawal(mock_interactive_withdrawal_response()).is_ok(), "mock_interactive_withdrawal_response");
+    }
+
+    #[test]
+    fn raw_sep24_transaction_response_fixtures_parse() {
+        assert!(crate::sep24::fetch_sep24_transaction_status(mock_sep24_transaction_expired()).is_ok());
+        assert!(crate::sep24::fetch_sep24_transaction_status(mock_sep24_transaction_pending()).is_ok(), "mock_sep24_transaction_pending");
+        assert!(crate::sep24::fetch_sep24_transaction_status(mock_sep24_transaction_completed()).is_ok(), "mock_sep24_transaction_completed");
+        assert!(crate::sep24::fetch_sep24_transaction_status(mock_sep24_transaction_minimal()).is_ok(), "mock_sep24_transaction_minimal");
+        assert!(crate::sep24::fetch_sep24_transaction_status(mock_sep24_transaction_full()).is_ok(), "mock_sep24_transaction_full");
+        assert!(crate::sep24::fetch_sep24_transaction_status(mock_sep24_transaction_pending_anchor()).is_ok(), "mock_sep24_transaction_pending_anchor");
+        assert!(crate::sep24::fetch_sep24_transaction_status(mock_sep24_transaction_pending_user_transfer_complete()).is_ok(), "mock_sep24_transaction_pending_user_transfer_complete");
+        assert!(crate::sep24::fetch_sep24_transaction_status(mock_sep24_transaction_refunded()).is_ok(), "mock_sep24_transaction_refunded");
+    }
+
+    #[test]
+    fn raw_price_fixtures_parse() {
+        assert!(crate::sep38::fetch_prices(mock_price()).is_ok(), "mock_price");
+        assert!(crate::sep38::fetch_prices(mock_price_alternative()).is_ok(), "mock_price_alternative");
+        assert!(crate::sep38::fetch_prices(mock_price_crypto_pair()).is_ok(), "mock_price_crypto_pair");
+    }
+
+    #[test]
+    fn raw_firm_quote_fixtures_parse() {
+        assert!(crate::sep38::request_firm_quote(mock_firm_quote(), MOCK_EXPIRES_AT - 1).is_ok(), "mock_firm_quote");
+        assert!(crate::sep38::request_firm_quote(mock_firm_quote_minimal(), MOCK_EXPIRES_AT - 1).is_ok(), "mock_firm_quote_minimal");
+        assert!(crate::sep38::request_firm_quote(mock_firm_quote_high_precision(), MOCK_EXPIRES_AT - 1).is_ok(), "mock_firm_quote_high_precision");
+        assert!(crate::sep38::request_firm_quote(mock_firm_quote_large_amounts(), MOCK_EXPIRES_AT - 1).is_ok(), "mock_firm_quote_large_amounts");
+        assert!(crate::sep38::request_firm_quote(mock_firm_quote_small_amounts(), MOCK_EXPIRES_AT - 1).is_ok(), "mock_firm_quote_small_amounts");
+        assert!(crate::sep38::request_firm_quote(mock_firm_quote_anchor_a(), MOCK_EXPIRES_AT - 1).is_ok(), "mock_firm_quote_anchor_a");
+        assert!(crate::sep38::request_firm_quote(mock_firm_quote_anchor_b(), MOCK_EXPIRES_AT - 1).is_ok(), "mock_firm_quote_anchor_b");
+    }
+
+    #[test]
+    fn expired_quote_is_rejected_at_the_fixed_clock() {
+        assert!(crate::sep38::request_firm_quote(
+            mock_firm_quote_expired(), MOCK_EXPIRES_AT,
+        ).is_err());
+    }
+
+    #[test]
+    fn capabilities_match_available_response_families() {
+        let capabilities = mock_anchor_capabilities();
+        assert_eq!(capabilities.anchor_url, MOCK_ANCHOR_URL);
+        assert_eq!(capabilities.asset_code, MOCK_ASSET_CODE);
+        assert!(capabilities.supports_sep6);
+        assert!(capabilities.supports_sep24);
+        assert!(capabilities.supports_sep38);
     }
 }
