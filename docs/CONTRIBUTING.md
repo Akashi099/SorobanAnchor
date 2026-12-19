@@ -121,6 +121,66 @@ cargo build --release --target wasm32-unknown-unknown --no-default-features --fe
 
 **Note:** This is a compile check only. The native CLI (`main.rs`) and host-only modules are excluded when std is disabled, which is expected and correct.
 
+### Verify your pre-commit hook
+
+The pre-commit hook runs the checks in
+[`scripts/pre-commit-hook.sh`](../scripts/pre-commit-hook.sh), in this order.
+A commit stops at the first check that fails.
+
+| Step | Command the hook runs | When it runs |
+| --- | --- | --- |
+| Formatting | `cargo fmt --all -- --check` | Every commit |
+| Lints | `cargo clippy --all-targets --all-features -- -D warnings` | Every commit |
+| Tests | `cargo test --all-features` | Every commit |
+| Documentation | `bash scripts/validate-docs.sh` | Only when a staged file ends in `.md` |
+
+Install the hook once in each clone:
+
+```bash
+bash scripts/setup-hooks.sh
+```
+
+Then verify the setup from the repository root:
+
+```bash
+test -x .git/hooks/pre-commit && echo "hook installed"
+cmp scripts/pre-commit-hook.sh .git/hooks/pre-commit && echo "hook is current"
+git config --get core.hooksPath || echo "core.hooksPath not set"
+.git/hooks/pre-commit
+```
+
+Each line confirms one thing:
+
+1. The hook file exists and is executable. If nothing prints, run the setup
+   script again.
+2. The installed hook matches the script in your checkout. The setup script
+   copies the hook rather than linking to it, so the copy goes out of date when
+   `scripts/pre-commit-hook.sh` changes. Run the setup script again after you
+   pull such a change.
+3. Git reads hooks from `.git/hooks`. If this prints a path, Git runs hooks
+   from that directory instead and never calls this hook.
+4. Running the hook directly runs every check without creating a commit. A
+   working setup prints `✓ Formatting OK`, `✓ Clippy OK`, and `✓ Tests OK`,
+   then `✓ All pre-commit checks passed!`.
+
+Things to know when a check fails:
+
+- The hook hides each command's output. Run that step's command from the table
+  to see the details.
+- The documentation step validates every file in `docs/` and `README.md`, not
+  only your staged files. It passes only when the validator prints
+  `✓ Documentation lint passed`, so warnings also block the commit, and so does
+  a failure in a file you did not change. To check your own file, run
+  `bash scripts/validate-docs.sh --file docs/<changed-file>.md`.
+- On Windows, the setup script installs
+  [`scripts/pre-commit-hook.bat`](../scripts/pre-commit-hook.bat). It runs the
+  first three steps but not the documentation step, so run
+  `bash scripts/validate-docs.sh` yourself before committing doc changes.
+- `git commit --no-verify` skips the hook. CI runs its own formatting, lint,
+  test, and documentation checks, with different feature flags; see
+  [CODE_QUALITY.md](CODE_QUALITY.md#pre-commit-hooks) and
+  [branch-pr-hygiene.md](branch-pr-hygiene.md#setup-hooks).
+
 ## Formatting Rules
 
 AnchorKit uses `rustfmt` with the following key rules (see `rustfmt.toml` for full config):
