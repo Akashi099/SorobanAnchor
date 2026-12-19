@@ -18,7 +18,7 @@ Copy this block and tick each item before opening the PR. Items marked
 *optional* are not required but recommended for changes that touch the
 relevant area.
 
-```
+```text
 [ ] make fmt-check           # no formatting drift
 [ ] make lint                # zero clippy warnings at -D warnings
 [ ] make test                # all tests pass on the target commit
@@ -121,65 +121,60 @@ cargo build --release --target wasm32-unknown-unknown --no-default-features --fe
 
 **Note:** This is a compile check only. The native CLI (`main.rs`) and host-only modules are excluded when std is disabled, which is expected and correct.
 
-### Verify your pre-commit hook
+## Supported operating systems for scripts
 
-The pre-commit hook runs the checks in
-[`scripts/pre-commit-hook.sh`](../scripts/pre-commit-hook.sh), in this order.
-A commit stops at the first check that fails.
+Every CI workflow in `.github/workflows/` runs on `ubuntu-latest`. Linux with
+Bash is the only platform on which the scripts in [`scripts/`](../scripts/) and
+[`examples/`](../examples/) are verified. Other platforms are best effort.
 
-| Step | Command the hook runs | When it runs |
+| Platform | Status | How to run scripts |
 | --- | --- | --- |
-| Formatting | `cargo fmt --all -- --check` | Every commit |
-| Lints | `cargo clippy --all-targets --all-features -- -D warnings` | Every commit |
-| Tests | `cargo test --all-features` | Every commit |
-| Documentation | `bash scripts/validate-docs.sh` | Only when a staged file ends in `.md` |
+| Linux | Supported; all CI runs here | `bash scripts/<name>.sh` or the matching `make` target |
+| macOS | Best effort; not tested in CI | Most `.sh` scripts run with the stock Bash 3.2 and BSD tools. The scripts listed below need Bash 4+ and GNU tools first on `PATH` |
+| Windows | Partial; not tested in CI | Use the native equivalents listed below. Run all other scripts and `make` targets from WSL or Git Bash |
 
-Install the hook once in each clone:
+`scripts/validate_config_strict.py` needs Python 3 on every platform.
 
-```bash
-bash scripts/setup-hooks.sh
-```
+### Scripts that need Bash 4+ or GNU tools
 
-Then verify the setup from the repository root:
+These scripts fail or give incomplete results on a stock macOS install:
 
-```bash
-test -x .git/hooks/pre-commit && echo "hook installed"
-cmp scripts/pre-commit-hook.sh .git/hooks/pre-commit && echo "hook is current"
-git config --get core.hooksPath || echo "core.hooksPath not set"
-.git/hooks/pre-commit
-```
+| Script | Requires | Result on stock macOS |
+| --- | --- | --- |
+| `scripts/validate-docs.sh` (`make doc-lint`) | Bash 4+ (`mapfile`), GNU grep (`grep -P`) | A full run stops with `mapfile: command not found`. With `--file`, BSD grep rejects `-P`, so the link check finds no links and still reports a pass. Treat the CI "Documentation Lint" job as the authoritative result |
+| `scripts/coverage_with_thresholds.sh` | Bash 4+ (`declare -A`) | Fails on the associative-array declarations |
+| `scripts/verify_reproducible_build.sh` | `sha256sum` (GNU coreutils) | Calls `sha256sum` directly, with no `shasum` fallback |
 
-Each line confirms one thing:
+Some scripts already handle both platforms. `package_release.sh`,
+`sign_release.sh`, `verify_release.sh`, and `verify_artifact_checksums.sh` fall
+back from `sha256sum` to `shasum -a 256`. `validate_wasm_build.sh` falls back
+from `stat -c` to `stat -f`.
 
-1. The hook file exists and is executable. If nothing prints, run the setup
-   script again.
-2. The installed hook matches the script in your checkout. The setup script
-   copies the hook rather than linking to it, so the copy goes out of date when
-   `scripts/pre-commit-hook.sh` changes. Run the setup script again after you
-   pull such a change.
-3. Git reads hooks from `.git/hooks`. If this prints a path, Git runs hooks
-   from that directory instead and never calls this hook.
-4. Running the hook directly runs every check without creating a commit. A
-   working setup prints `✓ Formatting OK`, `✓ Clippy OK`, and `✓ Tests OK`,
-   then `✓ All pre-commit checks passed!`.
+### Windows equivalents
 
-Things to know when a check fails:
+| Bash script | Windows equivalent |
+| --- | --- |
+| `scripts/quality-check.sh` | `scripts\quality-check.bat` |
+| `scripts/pre-commit-hook.sh` | `scripts\pre-commit-hook.bat` |
+| `scripts/validate_all.sh` | `scripts\validate_all.ps1` |
+| `scripts/pre_deploy_validate.sh` | `scripts\pre_deploy_validate.ps1` |
+| `scripts/package_release.sh` | `scripts\package_release.ps1` |
+| `scripts/verify_reproducible_build.sh` | `scripts\verify_reproducible_build.ps1` |
 
-- The hook hides each command's output. Run that step's command from the table
-  to see the details.
-- The documentation step validates every file in `docs/` and `README.md`, not
-  only your staged files. It passes only when the validator prints
-  `✓ Documentation lint passed`, so warnings also block the commit, and so does
-  a failure in a file you did not change. To check your own file, run
-  `bash scripts/validate-docs.sh --file docs/<changed-file>.md`.
-- On Windows, the setup script installs
-  [`scripts/pre-commit-hook.bat`](../scripts/pre-commit-hook.bat). It runs the
-  first three steps but not the documentation step, so run
-  `bash scripts/validate-docs.sh` yourself before committing doc changes.
-- `git commit --no-verify` skips the hook. CI runs its own formatting, lint,
-  test, and documentation checks, with different feature flags; see
-  [CODE_QUALITY.md](CODE_QUALITY.md#pre-commit-hooks) and
-  [branch-pr-hygiene.md](branch-pr-hygiene.md#setup-hooks).
+No other script has a Windows equivalent, including the scripts in
+`examples/`.
+
+### When you add or change a script
+
+- Treat Linux and Bash as the baseline, and test there before opening a PR.
+- If you use a Bash 4 or GNU-only feature, add a fallback (such as the
+  `sha256sum`/`shasum` check above) or add the script to the table above.
+- If the script has a `.ps1` or `.bat` equivalent, update both in the same PR.
+
+Related guides: [BUILD_TARGETS.md](BUILD_TARGETS.md) (quality-check scripts per
+platform), [CODE_QUALITY.md](CODE_QUALITY.md) (pre-commit hooks),
+[REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md) (checksum tools), and
+[release-signing.md](release-signing.md) (per-platform verification commands).
 
 ## Formatting Rules
 

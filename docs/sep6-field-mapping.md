@@ -9,6 +9,39 @@ Callers fill the `Raw*` structs from the anchor's JSON. The `initiate_deposit`,
 `initiate_withdrawal`, `fetch_transaction_status`, and `list_transactions`
 functions return the normalized types.
 
+## Field glossary
+
+Every field that the SEP-6 `Raw*` structs accept, in alphabetical order.
+"Flows" lists where the field appears: deposit (`RawDepositResponse`),
+withdrawal (`RawWithdrawalResponse`), or status (`RawTransactionResponse`).
+Validation rules for each flow are in the tables after this one.
+
+| Field | Flows | Raw type → normalized type | Meaning |
+|---|---|---|---|
+| `account_id` | withdrawal | `String` → `String` | Stellar account that the user sends the withdrawal payment to. |
+| `amount_fee` | status | `Option<u64>` → `Option<u64>` | Fee charged, in asset units. |
+| `amount_in` | status | `Option<u64>` → `Option<u64>` | Amount sent by the user, in asset units. |
+| `amount_out` | status | `Option<u64>` → `Option<u64>` | Amount the user receives after fees, in asset units. |
+| `asset_code` | deposit, withdrawal | `Option<String>` → `Option<String>` | Asset code, normalized to uppercase. See [asset code normalization](asset-code-normalization.md). |
+| `clawback_enabled` | deposit | `Option<bool>` → `Option<bool>` | Whether the anchor can claw back the deposited asset. |
+| `extra_info` | deposit | `Option<String>` → `Option<String>` | Extra deposit instructions from the anchor. |
+| `fee_fixed` | deposit, withdrawal | `Option<u64>` → `Option<u64>` | Fixed fee, in asset units. |
+| `how` | deposit | `String` → `String` | How the user should send funds, such as bank details or an address. |
+| `kind` | status | `Option<String>` → `TransactionKind` | `Deposit` or `Withdrawal`. |
+| `max_amount` | deposit, withdrawal | `Option<u64>` → `Option<u64>` | Largest amount the anchor accepts. |
+| `memo` | withdrawal | `Option<String>` → `Option<String>` | Memo to attach to the user's Stellar payment. |
+| `memo_type` | withdrawal | `Option<String>` → `Option<String>` | Type of `memo`: `text`, `id`, or `hash`. |
+| `message` | status | `Option<String>` → `Option<String>` | Human-readable message from the anchor. |
+| `min_amount` | deposit, withdrawal | `Option<u64>` → `Option<u64>` | Smallest amount the anchor accepts. |
+| `status` | all | `Option<String>` (deposit, withdrawal) or `String` (status) → `TransactionStatus` | Transaction state. See [status normalization](sep6-status-normalization.md). |
+| `stellar_memo` | deposit | `Option<String>` → `Option<String>` | Memo that identifies the deposit on Stellar. |
+| `stellar_memo_type` | deposit | `Option<String>` → `Option<String>` | Type of `stellar_memo`: `text`, `id`, or `hash`. |
+| `transaction_id` | all | `String` → `String` | Anchor-assigned ID used for later status lookups. |
+
+The two memo pairs have different names. Withdrawal uses `memo` and
+`memo_type`. Deposit uses `stellar_memo` and `stellar_memo_type`. Both pairs
+follow the same validation rule.
+
 ## Deposit: `RawDepositResponse` → `DepositResponse`
 
 Entry point: `initiate_deposit`.
@@ -96,3 +129,21 @@ not call it.
 
 - Accepted: digits, optionally with a fractional part of only zeros (`"10.0"` → `10`).
 - Rejected: a leading sign, a non-zero fraction, non-numeric text, an empty string, or values that overflow `u64`.
+
+## Related tests and guides
+
+The unit tests named above are in the inline test module of
+[`src/sep6.rs`](../src/sep6.rs). Run them with:
+
+```bash
+cargo test --lib sep6::tests
+```
+
+Fixture-based checks are in [`tests/sep_fixtures_tests.rs`](../tests/sep_fixtures_tests.rs).
+They use the synthetic `mock_deposit_response*`, `mock_withdrawal_response*`, and
+`mock_transaction_response*` builders in [`src/mock.rs`](../src/mock.rs).
+
+- [SEP-6 Status Normalization](sep6-status-normalization.md): every accepted status string
+- [Vendor status mapping](vendor-status-mapping.md): anchor-specific status aliases
+- [Polling guide](polling-guide.md): polling `fetch_transaction_status` until a terminal state
+- [SEP-24 Response Troubleshooting](sep24-response-troubleshooting.md): the interactive-flow counterpart
