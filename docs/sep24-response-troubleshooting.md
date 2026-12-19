@@ -20,6 +20,45 @@ Error names and codes are defined in `src/errors.rs` and listed in
 
 ---
 
+## Interactive status matrix
+
+Use this table after `fetch_sep24_transaction_status` succeeds. It shows how
+each raw `status` string is normalized by `TransactionStatus::from_str` and
+grouped by `TransactionStatus::classify()` (both in `src/sep6.rs`). Matching
+is done after trimming and lowercasing. The full list of accepted strings is in
+[SEP-6 Status Normalization](sep6-status-normalization.md).
+
+| Group | Raw `status` | `TransactionStatus` | `classify()` | Stop polling? | Next step |
+|---|---|---|---|---|---|
+| Incomplete | `incomplete` | `Incomplete` | `Active` | No | The user has not finished the interactive form. Send them back to the `url` from the initiation response. The library does not store that URL. If it is no longer valid, start a new interactive request. |
+| Pending | `pending_user_transfer_start` | `PendingUser` | `Active` | No | The user must send funds. Keep polling. |
+| Pending | `pending_user_transfer_complete` | `PendingUser` | `Active` | No | The user has sent funds. Keep polling. Log the raw string, because both `pending_user_transfer_*` values map to the same variant. |
+| Pending | `pending_user` | `PendingUser` | `Active` | No | The anchor needs user action. Show `more_info_url` if present. |
+| Pending | `pending_anchor`, `pending_external`, `pending_stellar`, `pending_trust`, `pending` | Matching `Pending*` variant | `Active` | No | Processing is outside the user's control. Keep polling. For `pending_trust`, the user's account needs a trustline for the asset. |
+| Pending | `waiting_customer_action`, `pending_customer_info_update` | `WaitingCustomerAction` | `Active` | No | The anchor needs more customer data. Show `more_info_url` if present. |
+| Completed | `completed` | `Completed` | `Completed` | Yes | Done. `stellar_transaction_id` is optional, so its absence is not an error. |
+| Failed | `error` | `Error` | `Failed` | Yes | The anchor reported a failure. Show `more_info_url` if present. |
+| Failed | `no_market`, `too_small`, `too_large` | `NoMarket`, `TooSmall`, `TooLarge` | `Failed` | Yes | The request cannot proceed as sent. Start a new transaction with a different asset or amount. |
+| Closed | `refunded`, `expired` | `Refunded`, `Expired` | `Refunded`, `Expired` | Yes | The anchor returned the funds (`refunded`) or the transaction window passed (`expired`). `classify()` keeps these separate from `Failed`. |
+| Failed | Unrecognized string, or whitespace only | `Error` | `Failed` | Yes | Not an anchor failure. See [Unknown `status` value](#6-unknown-status-value). |
+| Rejected | `""` (exactly empty) | No value; parsing fails | n/a | n/a | `ValidationError`. See [Missing `status` field](#4-missing-status-field-in-transaction-status-response). |
+
+Notes:
+
+- After parsing, an unrecognized string and a real `error` both become
+  `TransactionStatus::Error`. Log the raw `status` before parsing to tell them
+  apart, or use `classify_status_str`, which returns `StatusCategory::Unknown`
+  for unrecognized strings.
+- Only an exactly empty `status` is rejected. A whitespace-only value passes
+  the presence check and becomes `Error`.
+- `poll_transaction_status` accepts SEP-6 responses only. For SEP-24, decide
+  when to stop with `classify()`. The terminal set above matches the default
+  list in the [polling guide](polling-guide.md#default-terminal-states).
+- Anchor-specific spellings can be mapped with `VendorStatusMap`. See
+  [vendor status mapping](vendor-status-mapping.md).
+
+---
+
 ## Common mistakes
 
 ### 1. Missing redirect URL
@@ -37,7 +76,7 @@ field is present but empty or whitespace-only.
 
 **Error returned:**
 
-```
+```text
 AnchorKitError {
     code:    ValidationError,   // 15
     message: "SEP-24 interactive redirect URL must not be blank",
@@ -66,7 +105,7 @@ every successful `200` response.
 
 **Error returned:**
 
-```
+```text
 AnchorKitError {
     code:    ValidationError,   // 15
     message: "SEP-24 transaction ID must not be empty",
@@ -93,7 +132,7 @@ redirect.
 
 **Error returned:**
 
-```
+```text
 AnchorKitError {
     code:    InvalidEndpointFormat,   // 12
     message: "Endpoint format is invalid",
@@ -121,7 +160,7 @@ field, or the field value is an empty string.
 
 **Error returned:**
 
-```
+```text
 AnchorKitError {
     code:    ValidationError,   // 15
     message: "Missing status field in SEP-24 transaction response",
@@ -153,7 +192,7 @@ HTTP scheme.
 
 **Error returned:**
 
-```
+```text
 AnchorKitError {
     code:    InvalidEndpointFormat,   // 12
     message: "Endpoint format is invalid",
@@ -221,3 +260,25 @@ The inline test module in `src/sep24.rs` covers every case above:
 - `test_fetch_sep24_transaction_status_missing_status`
 - `test_fetch_sep24_transaction_status_rejects_http_more_info_url`
 - `test_sep24_unknown_status_maps_to_error_variant`
+- `test_sep24_interactive_status_matrix`
+- `test_sep24_whitespace_only_status_maps_to_error_variant`
+
+Run them with:
+
+```bash
+cargo test --lib sep24::tests
+```
+
+Fixture-based checks for pending, completed, expired, and refunded responses
+are in [`tests/sep_fixtures_tests.rs`](../tests/sep_fixtures_tests.rs). They use
+the synthetic `mock_sep24_*` builders in [`src/mock.rs`](../src/mock.rs).
+
+---
+
+## See also
+
+- [`src/sep24.rs`](../src/sep24.rs): parsing functions and inline tests
+- [SEP-6 Status Normalization](sep6-status-normalization.md): every accepted status string
+- [Polling guide](polling-guide.md): retry behavior and default terminal states
+- [SEP-24 URL validation](sep24-url-validation.md) and [origin pinning](sep24-origin-pinning.md): `InvalidEndpointFormat` causes
+- [Error codes](error-codes.md): stable error code reference

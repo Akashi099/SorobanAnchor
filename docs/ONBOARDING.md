@@ -6,23 +6,48 @@ effectively without stepping on anything important.
 
 ---
 
+## First-run quickstart
+
+The shortest path from a fresh clone to a passing test. It needs only Rust
+(see [Prerequisites](#2--prerequisites)). The test uses synthetic data, so it
+needs no network access, credentials, or deployed contract.
+
+```bash
+git clone https://github.com/abore9769/SorobanAnchor.git
+cd SorobanAnchor
+cargo test --lib sep6::tests::test_initiate_deposit_normalizes_response
+```
+
+Expected signal: `test result: ok. 1 passed`. The test lives in the inline
+test module of [`src/sep6.rs`](../src/sep6.rs). `--lib` builds only the
+library, so the first run skips the CLI binary and the integration test
+targets.
+
+Next steps:
+
+1. Run the full local checks: `make fmt-check lint test` (see [Local setup](#3--local-setup)).
+2. If anything fails, use [First-build troubleshooting](#first-build-troubleshooting).
+3. Pick up the [first contribution task](#first-contribution-task), then follow the [contributing guide](CONTRIBUTING.md) before opening a PR.
+
+---
+
 ## Table of Contents
 
-1. [Repo overview](#1-repo-overview)
-2. [Prerequisites](#2-prerequisites)
-3. [Local setup](#3-local-setup)
-4. [Key concepts](#4-key-concepts) (includes the [Glossary](#glossary))
-5. [Day-to-day workflows](#5-day-to-day-workflows)
-6. [Review and merge checklist](#6-review-and-merge-checklist)
-7. [Release process](#7-release-process)
-8. [Admin key access](#8-admin-key-access)
-9. [Escalation and contacts](#9-escalation-and-contacts)
+1. [Repo overview](#1--repo-overview)
+2. [Prerequisites](#2--prerequisites)
+3. [Local setup](#3--local-setup)
+4. [Key concepts](#4--key-concepts) (includes the [Glossary](#glossary))
+5. [Day-to-day workflows](#5--day-to-day-workflows)
+6. [Review and merge checklist](#6--review-and-merge-checklist)
+7. [Release process](#7--release-process)
+8. [Admin key access](#8--admin-key-access)
+9. [Escalation and contacts](#9--escalation-and-contacts)
 
 ---
 
 ## 1  Repo overview
 
-```
+```text
 src/           Core library — contract, SEP handlers, utilities
 tests/         Integration and unit tests
 configs/       Example anchor configs (JSON + TOML)
@@ -44,16 +69,16 @@ and are documented in [`docs/error-codes.md`](error-codes.md).
 
 Required for the documented build, test, and config-validation commands:
 
-1. **Rust 1.75 or newer**, for `cargo build` and `make check`.
+1. **Rust 1.75 or newer**, for `cargo build` and the `make` targets below.
 2. **The `wasm32-unknown-unknown` Rust target**, for the WASM build. Install it with `rustup target add wasm32-unknown-unknown`.
 3. **Python 3 with the `jsonschema` package**, for `scripts/validate_config_strict.py`. On Python versions older than 3.11, also install `tomli` so TOML configs can be read.
 
 Optional, needed only for the task named:
 
-4. **`soroban-cli`**, to deploy and invoke contracts. See the commands in [`RUNBOOK.md`](RUNBOOK.md).
-5. **Binaryen (`wasm-opt`)**, for WASM size optimization. The release packaging step runs it only when it is installed; see [Release Packaging](../README.md#release-packaging).
-6. **GPG or minisign**, for signing release artifacts. See [`release-signing.md`](release-signing.md).
-7. **Live testnet credentials**, for the opt-in smoke tests. See [`live-smoke-tests.md`](live-smoke-tests.md). Supply them as environment variables in your shell or your CI secret store. Do not write them into files, issues, or pull request comments.
+1. **`soroban-cli`**, to deploy and invoke contracts. See the commands in [`RUNBOOK.md`](RUNBOOK.md).
+2. **Binaryen (`wasm-opt`)**, for WASM size optimization. The release packaging step runs it only when it is installed; see [Release Packaging](../README.md#release-packaging).
+3. **GPG or minisign**, for signing release artifacts. See [`release-signing.md`](release-signing.md).
+4. **Live testnet credentials**, for the opt-in smoke tests. See [`live-smoke-tests.md`](live-smoke-tests.md). Supply them as environment variables in your shell or your CI secret store. Do not write them into files, issues, or pull request comments.
 
 ---
 
@@ -68,10 +93,10 @@ cd SorobanAnchor
 ./scripts/setup-hooks.sh
 
 # Verify everything builds and tests pass
-make check
+make fmt-check lint test
 ```
 
-`make check` runs formatting, clippy, and the full test suite. It should be
+`make fmt-check lint test` runs formatting, clippy, and the full test suite. It should be
 green on a clean checkout. If it isn't, open an issue before doing anything
 else.
 
@@ -324,7 +349,7 @@ Other points:
 ```bash
 git checkout -b feat/short-description
 # ... edit ...
-make check          # must be green before committing
+make fmt-check lint test   # must be green before committing
 git add <files>
 git commit -m "feat(scope): description"
 git push -u origin feat/short-description
@@ -370,7 +395,7 @@ on every object section. Any key not listed in the schema causes validation to
 fail immediately — this catches typos before they reach a running anchor. For
 example, writing `monitorring` instead of `monitoring` produces:
 
-```
+```text
 schema validation failed:
 (root): [additionalProperties] Additional properties are not allowed ('monitorring' was unexpected)
 ```
@@ -424,7 +449,7 @@ Changelog entries are generated from conventional commit history. See
 
 Before merging any PR:
 
-- [ ] `make check` passes (fmt + clippy + tests)
+- [ ] `make fmt-check lint test` passes (fmt + clippy + tests)
 - [ ] Both native and WASM builds succeed
 - [ ] New public API items have doc comments
 - [ ] Error codes are not renumbered

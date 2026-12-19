@@ -9,6 +9,35 @@ SorobanAnchor targets two distinct environments with different runtime capabilit
 
 This document describes the build matrix, feature flags, and how environment-specific code is organized.
 
+## Native vs. WASM at a Glance
+
+The two builds differ in what they compile, not only in the target. Module
+gates are in `src/lib.rs`, and feature definitions are in `Cargo.toml`.
+
+| Aspect | Native (`std`, default) | WASM (`wasm`) |
+|---|---|---|
+| Build command | `cargo build --release` | `cargo build --release --target wasm32-unknown-unknown --no-default-features --features wasm` |
+| Standard library | Linked | Not linked (`#![no_std]` whenever `std` is off) |
+| Artifacts | `target/release/anchorkit` CLI binary, plus the library | `target/wasm32-unknown-unknown/release/anchorkit.wasm` |
+| Optional dependencies | `clap`, `reqwest`, `aes-gcm`, `argon2`, `rpassword`, `jsonschema`, `rand/std` | None of these |
+| Core modules: `contract`, `errors`, `sep10_jwt`, `domain_validator`, `deterministic_hash`, `rate_limiter`, `retry`, `transaction_state_tracker`, and the other ungated modules | Compiled | Compiled |
+| SEP response parsers: `sep6`, `sep24`, `sep31`, `sep38` | Compiled | Not compiled |
+| Host I/O: `http_client`, `webhook`, `stellar_toml`, `metrics`, `structured_log`, `response_validator` | Compiled | Not compiled |
+| Runtime config file loading: `config`, `env_fingerprint` | Compiled | Not compiled |
+| `mock` fixtures | With `--features mock-only` | Not used |
+| Release profile | Shared `[profile.release]` (`opt-level = "z"`, `lto = true`, `panic = "abort"`) | Same profile |
+| CI jobs | `native-std`, `std-mock-only`, and the `ci.yml` jobs | `wasm-no-std`, `no-std-check` |
+| Local check | `cargo test` | `./scripts/validate_wasm_build.sh` |
+
+Two kinds of gate decide what is compiled:
+
+- `#[cfg(feature = "std")]` covers code that needs the standard library: `config`, `env_fingerprint`, and the CLI in `src/main.rs`.
+- `#[cfg(not(feature = "wasm"))]` covers host-side code that is never deployed on-chain, such as the SEP parsers and the HTTP client.
+
+A build with `--no-default-features` and no `wasm` feature still compiles the
+`not(feature = "wasm")` modules, but without `std`. That build is not
+exercised in CI; see the [Feature Compatibility Matrix](#feature-compatibility-matrix).
+
 ## Build Matrix
 
 ### ✓ Supported Configurations
@@ -35,6 +64,7 @@ These combinations will fail to compile:
 **Enabled by default.** Includes standard library support and all host-only modules.
 
 **Pulls in:**
+
 - `clap` — CLI argument parsing
 - `reqwest` — HTTP client for fetching anchor responses
 - `aes-gcm`, `argon2`, `rpassword` — Encrypted credential storage
@@ -42,11 +72,13 @@ These combinations will fail to compile:
 - `src/config.rs::load_runtime_config_file()` — File-based config loading
 
 **Use when:**
+
 - Building the `anchorkit` CLI binary
 - Running tests locally
 - Creating native service binaries
 
 **Example:**
+
 ```bash
 # Standard build (includes CLI)
 cargo build --release
@@ -60,23 +92,29 @@ cargo build --release --features std
 **Required for WASM / Soroban deployment.** Disables std and all host-only code.
 
 **Disables:**
+
 - Standard library (`#![no_std]`)
 - All CLI dependencies (`clap`, `reqwest`, `rpassword`, `aes-gcm`, `argon2`)
 - File I/O and networking modules
 - `src/main.rs` binary (not compiled)
 
 **Enables:**
+
 - WASM-compatible modules only
 - Contract layer (`contract::AnchorKitContract`)
-- SEP normalization layers (`sep6`, `sep24`, `sep38`)
 - On-chain utilities (`sep10_jwt`, `deterministic_hash`, `transaction_state_tracker`, etc.)
 
+The SEP response parsers (`sep6`, `sep24`, `sep31`, `sep38`) are host-side and
+are **not** compiled in the WASM build.
+
 **Use when:**
+
 - Compiling to `wasm32-unknown-unknown` for Soroban
 - Building the smart contract
 - Targeting resource-constrained environments
 
 **Example:**
+
 ```bash
 # WASM build for Soroban
 cargo build --release \
@@ -90,11 +128,13 @@ cargo build --release \
 **Optional.** Enables mock/test helpers for unit testing.
 
 **Used in:**
+
 - Test suites
 - Development environments
 - Benchmarking
 
 **Example:**
+
 ```bash
 cargo test --features mock-only
 ```
@@ -104,10 +144,12 @@ cargo test --features mock-only
 **Optional.** Enables load-simulation and stress-test suite.
 
 **Used in:**
+
 - Performance evaluation
 - Capacity planning
 
 **Example:**
+
 ```bash
 cargo test --features stress-tests
 ```
@@ -200,6 +242,7 @@ cargo build --release \
 **Cause:** Building WASM without disabling default features.
 
 **Fix:**
+
 ```bash
 # Wrong:
 cargo build --target wasm32-unknown-unknown
@@ -213,6 +256,7 @@ cargo build --target wasm32-unknown-unknown --no-default-features --features was
 **Cause:** Code is trying to use `std` without the feature guard.
 
 **Fix:** Ensure file I/O code is wrapped with `#[cfg(feature = "std")]`:
+
 ```rust
 #[cfg(feature = "std")]
 pub fn load_config(path: &Path) -> Result<Config, String> {
@@ -227,6 +271,7 @@ pub fn load_config(path: &Path) -> Result<Config, String> {
 **Cause:** Building without the `std` feature.
 
 **Fix:**
+
 ```bash
 # Ensure std is included:
 cargo build --release --features std
@@ -237,15 +282,17 @@ cargo build --release
 
 ## Architecture Diagram
 
-```
+```text
 ┌─────────────────────────────────────────────────────────────┐
 │                    src/lib.rs (core)                        │
 │  ┌──────────┬──────────────┬──────────┬──────────────────┐  │
-│  │ contract │ sep6/sep24   │ sep38    │ validators       │  │
-│  │ sep10_jwt│ rate_limiter │ domain   │ response_*       │  │
-│  │ deterministic_hash      │ retry    │ streaming_monitor│  │
+│  │ contract │ errors       │ domain_  │ transaction_     │  │
+│  │ sep10_jwt│ rate_limiter │ validator│ state_tracker    │  │
+│  │ deterministic_hash      │ retry    │ replay_detection │  │
 │  └──────────┴──────────────┴──────────┴──────────────────┘  │
-│                 ✓ Works in both std & WASM                   │
+│                 ✓ Works in both std & WASM                  │
+│  Host-only (not WASM): sep6, sep24, sep31, sep38,           │
+│  http_client, response_validator, streaming_monitor         │
 └─────────────────────────────────────────────────────────────┘
                             ▲
                   ┌─────────┴─────────┐
@@ -286,6 +333,7 @@ Run the comprehensive build matrix test:
 ```
 
 This script:
+
 1. ✓ Builds native release binary
 2. ✓ Builds WASM smart contract
 3. ✓ Builds no-std library
@@ -319,6 +367,7 @@ cargo test --release
 ### For Soroban Smart Contracts
 
 1. Build WASM:
+
    ```bash
    cargo build --release \
      --target wasm32-unknown-unknown \
@@ -327,6 +376,7 @@ cargo test --release
    ```
 
 2. Use the artifact:
+
    ```bash
    stellar contract deploy \
      --wasm target/wasm32-unknown-unknown/release/anchorkit.wasm \
@@ -338,11 +388,13 @@ cargo test --release
 ### For Native Services
 
 1. Build CLI:
+
    ```bash
    cargo build --release
    ```
 
 2. Deploy binary:
+
    ```bash
    ./target/release/anchorkit deploy --network testnet
    ```
@@ -434,6 +486,7 @@ The table below maps common CI failure categories to the local command that repr
 | Live smoke tests | `cargo test --features live-smoke` | **Network-dependent**; requires RPC endpoint and funded account |
 
 Notes:
+
 - `rustup target add wasm32-unknown-unknown` is a one-time setup step for any WASM-related command.
 - Commands marked **network-dependent** cannot run offline; all others run fully offline once dependencies are vendored/cached.
 - No credentials are required for any command in this table; the live smoke tests read configuration from the environment and are not part of the required checks.
@@ -457,6 +510,10 @@ No default feature is changed by this document; `default = ["std"]` remains in e
 
 ## See Also
 
+- [Onboarding guide](ONBOARDING.md): first-build troubleshooting table
+- [Build targets](BUILD_TARGETS.md): `make` target reference
+- [`scripts/test_build_matrix.sh`](../scripts/test_build_matrix.sh) and [`scripts/validate_wasm_build.sh`](../scripts/validate_wasm_build.sh): local build checks
+- [`.github/workflows/feature-matrix.yml`](../.github/workflows/feature-matrix.yml): CI feature matrix
 - [ADR-0002: Dual-Build Strategy](adr/ADR-0002-dual-build-strategy.md)
 - [Cargo Features Documentation](https://doc.rust-lang.org/cargo/reference/features.html)
 - [Soroban SDK Rust Docs](https://docs.rs/soroban-sdk/)
