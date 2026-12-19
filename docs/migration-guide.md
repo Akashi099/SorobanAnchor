@@ -478,7 +478,76 @@ How schema changes are announced:
   breaks existing configs must include a `BREAKING CHANGE:` footer in the commit
   message.
 
-There is no dedicated host-config migration guide yet. Until one exists, check
-the changelog and `config_schema.json` diff for the release you are upgrading to.
+To move host config files to a new release, use the
+[configuration migration checklist](#configuration-migration-checklist) below.
 This section does not promise any backward compatibility beyond what is listed
 above.
+
+### Configuration migration checklist
+
+Use this checklist when you move host config files to a new AnchorKit release.
+Finish it before the new binary starts serving traffic. It is separate from the
+contract `upgrade` and `migrate` steps above, so run it whether or not the
+release changes the contract schema. Every command below reads local files only
+and makes no network calls.
+
+Before you change anything:
+
+- [ ] Read the changelog for the target release. Look for commits with a
+  `BREAKING CHANGE:` footer or a `!` after the type, as described in
+  [changelog-generation.md](changelog-generation.md).
+- [ ] Diff `config_schema.json` and [`src/config.rs`](../src/config.rs) between
+  your current and target release tags (first command below). Together these
+  two files define what `anchorkit offline validate` accepts.
+- [ ] Classify each change with the
+  [decision table](config-change-impact.md#decision-table): an added required
+  field, a renamed or removed field, a tightened limit, or a new cross-field
+  rule.
+- [ ] Copy every config file you will edit so that you can restore it on
+  rollback. Keep the copy with your environment's other config, not in the
+  repository.
+
+Edit and validate:
+
+- [ ] Add required fields, rename or remove fields, and adjust values that
+  exceed a tightened limit. A key that the target release does not know is
+  rejected, not ignored.
+- [ ] If you keep JSON and TOML versions of the same config, apply each edit to
+  both.
+- [ ] Validate each edited file with the **target** release's `anchorkit`
+  binary. The schema is embedded in the binary at build time, so the binary you
+  are replacing still checks the old rules. Exit status `0` means every file is
+  valid and `1` means at least one failed; see
+  [cli-exit-status.md](cli-exit-status.md#offline-validate).
+- [ ] Optionally cross-check with the Python validator against the target
+  release's `config_schema.json`. Exit status `2` means the `jsonschema` package
+  is missing, not that the config is invalid; see
+  [config-reference.md](config-reference.md#missing-validator-dependency).
+- [ ] Keep keys, passwords, and tokens out of the files you edit. Supply them
+  as environment variables, as described in
+  [config-reference.md](config-reference.md#environment-specific-secrets).
+
+Roll out:
+
+- [ ] Deploy the new binary and the migrated config together. The previous
+  binary rejects a config that uses a field added in the target release.
+- [ ] For long-running processes that reload with `RuntimeConfigManager`, check
+  the reload result, not only the file on disk. A file that fails validation is
+  rejected and the last valid config stays active; see
+  [Runtime config hot-reload](../README.md#runtime-config-hot-reload).
+- [ ] If you roll back the binary, restore the config copies you saved.
+- [ ] Record the release tags, the changed files, and the validator output with
+  your [deployment details](RUNBOOK.md#record-deployment-details).
+
+Commands, run from a checkout of the target release:
+
+```bash
+git diff "$CURRENT_TAG" "$TARGET_TAG" -- config_schema.json src/config.rs
+cargo run --bin anchorkit -- offline validate --config "$CONFIG_FILE"
+python3 scripts/validate_config_strict.py "$CONFIG_FILE" config_schema.json
+```
+
+`CURRENT_TAG` and `TARGET_TAG` are the release tags you are moving between.
+`CONFIG_FILE` is the path to one of your config files. If you change the sample
+files in `configs/` as part of a release, also run the commands in
+[config-change-impact.md](config-change-impact.md#commands-to-run-after-a-config-change).
